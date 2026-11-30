@@ -57,6 +57,7 @@
     "keycloak-js": "^26.2.4",
     "lodash": "^4.17.19",
     "monaco-editor": "^0.56.0",
+    "mqtt": "^5.16.1",
     "ng2-charts": "^11.0.0",
     "ngx-clipboard": "^16.0.0",
     "ngx-color-picker": "^19.0.0",

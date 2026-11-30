@@ -48,6 +48,8 @@ export const environment = {
     automationEngineUrl: 'http://localhost',
     /* live debug stream of the automation-engine; an own ingress past Kong, which cannot pass a browser WebSocket */
     automationEngineWebsocketUrl: 'ws://localhost',
+    /* MQTT over WebSocket of the senergy-platform-connector broker, for live device values; empty: the dialog polls instead */
+    deviceEventsMqttUrl: '',
     operatorRepoUrl: 'http://localhost',
     exportService: 'http://localhost',
     brokerExportServiceUrl: 'http://localhost',

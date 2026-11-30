@@ -17,15 +17,21 @@
 import { Component, ElementRef, NgZone, OnDestroy, OnInit, ChangeDetectionStrategy, afterNextRender, inject, viewChild } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
 import {
+    ConverterExtension,
     DeviceTypeModel,
-    DeviceTypeServiceModel
+    DeviceTypeProtocolModel,
+    DeviceTypeServiceModel,
+    senergyConnectorLocalIdConstraint
 } from '../../../metadata/device-types-overview/shared/device-type.model';
+import { convert, ConversionError } from '../../../../core/converter/converter';
 import {
     LastValuesRequestElementTimescaleModel,
     QueriesRequestColumnModel,
     TimeValuePairModel
 } from '../../../../widgets/shared/export-data.model';
 import { ExportDataService } from '../../../../widgets/shared/export-data.service';
+import { decodeDeviceEvent, parseTimestamp } from '../../../../widgets/shared/device-event-decoder';
+import { DeviceEvent, DeviceEventsService } from '../../../../widgets/shared/device-events.service';
 import { FormBuilder, FormControl, FormGroup, ReactiveFormsModule } from '@angular/forms';
 import { environment } from '../../../../../environments/environment';
 import { AuthorizationService } from '../../../../core/services/authorization.service';
@@ -35,7 +41,7 @@ import { DeviceInstancesService } from '../shared/device-instances.service';
 import { ChartsExportVAxesModel } from 'src/app/widgets/charts/export/shared/charts-export-properties.model';
 import { detectAndMergeFlapping } from '../shared/flapping.function';
 import { wmbusLastSeen, wmbusReceiverTolerance } from '../shared/wmbus-last-seen.function';
-import { concatMap, map, of } from 'rxjs';
+import { concatMap, map, of, Subscription } from 'rxjs';
 import { humanizeDuration } from '../../../../core/time/humanize-duration';
 import { duration } from '../../../../core/time/iso-duration';
 import { MatIconButton, MatButton } from '@angular/material/button';
@@ -62,6 +68,17 @@ export interface ValueMeta {
     isTimestamp?: boolean;
 }
 
+/**
+ * Conversion of a value from its characteristic to the base characteristic of its function's concept, with the
+ * unit of that base characteristic. The conversion applies to the value shown; the raw value stays in the tooltip.
+ */
+export interface ValueConversion {
+    from: string;
+    to: string;
+    extensions: ConverterExtension[];
+    unit: string;
+}
+
 /** A last value in the value grid; only values with an aspect that are not timestamps get one. */
 export interface ValueTile {
     serviceIndex: number;
@@ -72,6 +89,9 @@ export interface ValueTile {
     value: TimeValuePairModel['value'];
     unit: string;
     time: string | null;
+    rawValue: TimeValuePairModel['value'];
+    rawUnit: string;
+    converted: boolean;
 }
 
 /** One row of a service's value table; aspect rows carry the label of their tile. */
@@ -80,6 +100,18 @@ export interface ServiceRow {
     path: string;
     value: TimeValuePairModel['value'];
     unit: string;
+    rawValue: TimeValuePairModel['value'];
+    rawUnit: string;
+    converted: boolean;
+}
+
+/** A value as shown, with the raw value and unit it came with; converted tells whether the shown one differs. */
+interface ShownValue {
+    value: TimeValuePairModel['value'];
+    unit: string;
+    rawValue: TimeValuePairModel['value'];
+    rawUnit: string;
+    converted: boolean;
 }
 
 /**
@@ -92,6 +124,17 @@ export interface ServiceTable {
     emptyRows: ServiceRow[];
     /** The newest time among the service's values. */
     time: string | null;
+}
+
+/** How often the values are loaded anew while live events do not cover the device. */
+export const POLL_INTERVAL_MS = 10000;
+
+/**
+ * Whether the senergy-platform-connector serves a service, and so the broker carries its events: the platform marks
+ * the protocols of that connector with this constraint. Devices of other connectors (mqtt, MOSES, ...) are polled.
+ */
+export function servedByBroker(service: DeviceTypeServiceModel, protocols: DeviceTypeProtocolModel[]): boolean {
+    return protocols.find(p => p.id === service.protocol_id)?.constraints?.includes(senergyConnectorLocalIdConstraint) === true;
 }
 
 @Component({
@@ -108,6 +151,7 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
     private authorizationService = inject(AuthorizationService);
     private deviceInstancesService = inject(DeviceInstancesService);
     private zone = inject(NgZone);
+    private deviceEventsService = inject(DeviceEventsService);
 
     services: DeviceTypeServiceModel[] = [];
     lastValueElements: LastValuesRequestElementTimescaleModel[] = [];
@@ -128,6 +172,17 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
     units: string[][];
     /** Aspect and characteristic info per output path, parallel to `descriptions`. */
     valueMeta: ValueMeta[][];
+    /** Conversion per output path, parallel to `descriptions`; undefined where the value is shown as it arrives. */
+    conversions: (ValueConversion | undefined)[][] = [];
+    /** Protocols of the device type's services, for decoding live events; empty when live values are off. */
+    private protocols: DeviceTypeProtocolModel[] = [];
+    /** Value paths per service and output, parallel to `services[i].outputs`. */
+    private outputPaths: string[][][] = [];
+    private eventsSubscription: Subscription | undefined;
+    private valuesSubscription: Subscription | undefined;
+    private pollTimer: number | undefined;
+    /** The broker has granted the subscription to the device's events, so they arrive as they happen. */
+    private live = false;
     /** The last values that have an aspect, as one flat list for the value grid. */
     tiles: ValueTile[] = [];
     /** One table per service, parallel to `services`. */
@@ -196,6 +251,9 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
             descriptions: string[][];
             units?: string[][];
             valueMeta?: ValueMeta[][];
+            conversions?: (ValueConversion | undefined)[][];
+            protocols?: DeviceTypeProtocolModel[];
+            outputPaths?: string[][][];
             canEdit?: boolean;
         }>(MAT_DIALOG_DATA);
 
@@ -207,6 +265,9 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
         this.descriptions = data.descriptions;
         this.units = data.units ?? [];
         this.valueMeta = data.valueMeta ?? [];
+        this.conversions = data.conversions ?? [];
+        this.protocols = data.protocols ?? [];
+        this.outputPaths = data.outputPaths ?? [];
         this.canEdit = data.canEdit === true;
         this.userCanLoadConnectionHistory = this.deviceInstancesService.userHasReadAuthorizationConnectionLog();
         this.userIsDeveloper = this.authorizationService.userIsDeveloper();
@@ -215,9 +276,19 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
 
     ngOnInit() {
         this.refresh();
+        if (this.services.some(s => servedByBroker(s, this.protocols))) {
+            this.eventsSubscription = this.deviceEventsService.watch(this.device.owner_id, this.device.local_id, live => this.onLive(live))
+                .subscribe(event => this.onDeviceEvent(event));
+        }
+        this.pollTimer = window.setInterval(() => this.poll(), POLL_INTERVAL_MS);
+        document.addEventListener('visibilitychange', this.onVisibilityChange);
     }
 
     ngOnDestroy() {
+        this.eventsSubscription?.unsubscribe();
+        this.valuesSubscription?.unsubscribe();
+        clearInterval(this.pollTimer);
+        document.removeEventListener('visibilitychange', this.onVisibilityChange);
         this.resizeObserver?.disconnect();
         window.clearTimeout(this.copiedTimeout);
     }
@@ -232,39 +303,10 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
         this.resizeObserver.observe(box);
     }
 
+    /** Loads the history, availability and receivers anew, and the values. */
     refresh() {
         this.refreshedAt = new Date();
-        this.exportDataService.getLastValuesTimescale(this.lastValueElements).subscribe({
-            next: (lastValues) => {
-                const times = lastValues.filter(v => v.time !== null).map(v => new Date(v.time as string).valueOf());
-                this.lastMessageTime = times.length > 0 ? new Date(Math.max(...times)) : undefined;
-                this.lastValueArray = [];
-                let counter = 0;
-                this.deviceType.services.forEach((_, serviceIndex) => {
-                    const subArray: {
-                        request: LastValuesRequestElementTimescaleModel;
-                        response: TimeValuePairModel;
-                        description?: string;
-                    }[] = [];
-                    lastValues.slice(counter, counter + this.serviceOutputCounts[serviceIndex]).forEach((response, responseIndex) => {
-                        subArray.push({
-                            request: this.lastValueElements[counter + responseIndex],
-                            response,
-                            description: this.descriptions[serviceIndex][responseIndex]
-                        });
-                    });
-                    this.lastValueArray.push(subArray);
-                    counter += this.serviceOutputCounts[serviceIndex];
-                });
-                this.tiles = this.buildTiles();
-                this.serviceTables = this.buildServiceTables();
-                this.valuesLoaded = true;
-            },
-            error: (_) => {
-                this.errorOccured = true;
-                this.errorMessage = 'Could not retrieve device data';
-            }
-        });
+        this.loadValues();
         this.exportDataService.getTimescaleDataAvailability(this.device.id).subscribe(availability => {
             this.availability = availability;
         });
@@ -304,6 +346,123 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
             }),
         ).subscribe(receivers => this.receivers = receivers);
     }
+
+    /** Loads the last values over HTTP and merges them into what is shown. A load still running is replaced. */
+    private loadValues(): void {
+        this.valuesSubscription?.unsubscribe();
+        this.valuesSubscription = this.exportDataService.getLastValuesTimescale(this.lastValueElements).subscribe({
+            next: (lastValues) => {
+                this.applyLastValues(lastValues);
+                this.valuesLoaded = true;
+            },
+            error: (_) => {
+                // a failed reload keeps the values on screen; only the first load has nothing to show instead
+                if (!this.valuesLoaded) {
+                    this.errorOccured = true;
+                    this.errorMessage = 'Could not retrieve device data';
+                }
+            }
+        });
+    }
+
+    /**
+     * Takes the answer of `POST /last-values` per value only where its time is not older than the one shown: a slow
+     * answer can arrive after a live event that is newer.
+     */
+    private applyLastValues(lastValues: TimeValuePairModel[]): void {
+        const previous = this.lastValueArray;
+        this.lastValueArray = [];
+        let counter = 0;
+        this.deviceType.services.forEach((_, serviceIndex) => {
+            const subArray: {
+                request: LastValuesRequestElementTimescaleModel;
+                response: TimeValuePairModel;
+                description?: string;
+            }[] = [];
+            lastValues.slice(counter, counter + this.serviceOutputCounts[serviceIndex]).forEach((response, responseIndex) => {
+                const shown = previous[serviceIndex]?.[responseIndex]?.response;
+                subArray.push({
+                    request: this.lastValueElements[counter + responseIndex],
+                    response: shown !== undefined && isNewerThan(shown.time, response.time) ? shown : response,
+                    description: this.descriptions[serviceIndex][responseIndex]
+                });
+            });
+            this.lastValueArray.push(subArray);
+            counter += this.serviceOutputCounts[serviceIndex];
+        });
+        this.rebuildValues();
+    }
+
+    /** Tiles, tables and the time of the last message follow the values in `lastValueArray`. */
+    private rebuildValues(): void {
+        const times = this.lastValueArray.flat().map(v => v.response.time).filter((t): t is string => t !== null)
+            .map(t => parseTimestamp(t)?.valueOf()).filter((t): t is number => t !== undefined);
+        this.lastMessageTime = times.length > 0 ? new Date(Math.max(...times)) : undefined;
+        this.tiles = this.buildTiles();
+        this.serviceTables = this.buildServiceTables();
+    }
+
+    /** Updates the values the event carries where it is newer than what is shown. */
+    private onDeviceEvent(event: DeviceEvent): void {
+        let matched = false;
+        let changed = false;
+        this.services.forEach((service, serviceIndex) => {
+            if (service.local_id !== event.serviceLocalId || this.lastValueArray[serviceIndex] === undefined) {
+                return;
+            }
+            matched = true;
+            const decoded = decodeDeviceEvent(service, this.protocols.find(p => p.id === service.protocol_id), this.outputPaths[serviceIndex] ?? [], event.payload, event.receivedAt);
+            const time = decoded.time.toISOString();
+            decoded.values.forEach((value, path) => {
+                const entry = this.lastValueArray[serviceIndex].find(v => v.request.columnName === path);
+                if (entry !== undefined && isNewerThan(time, entry.response.time)) {
+                    entry.response = { time, value };
+                    changed = true;
+                }
+            });
+        });
+        if (!matched) {
+            return;
+        }
+        this.refreshedAt = event.receivedAt;
+        if (changed) {
+            this.rebuildValues();
+        }
+    }
+
+    /**
+     * Events arrive only after the subscription: a new one may have missed some, so the values are read once.
+     * Without it the polling below takes over.
+     */
+    private onLive(live: boolean): void {
+        this.live = live;
+        if (live) {
+            this.refreshedAt = new Date();
+            this.loadValues();
+        }
+    }
+
+    /** Events cover the device when the subscription stands and the connector serves every service with values. */
+    private get coveredByEvents(): boolean {
+        return this.live && this.services.every((s, i) => (this.serviceOutputCounts[i] ?? 0) === 0 || servedByBroker(s, this.protocols));
+    }
+
+    /** Reloads the values in a visible tab, unless live events cover the device. */
+    private poll(): void {
+        if (document.visibilityState === 'hidden' || this.coveredByEvents || this.valuesSubscription?.closed === false) {
+            return;
+        }
+        this.refreshedAt = new Date();
+        this.loadValues();
+    }
+
+    /** A tab that becomes visible shows what changed while it was hidden. */
+    private onVisibilityChange = (): void => {
+        if (document.visibilityState === 'visible') {
+            this.refreshedAt = new Date();
+            this.loadValues();
+        }
+    };
 
     timeAgo(time: Date | string): string {
         // Seconds are counted from 2 on instead of 45, since English has no plural-free text for a single second.
@@ -377,9 +536,8 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
                 path,
                 serviceName: this.services[serviceIndex]?.name ?? '',
                 showService: false,
-                value: v.response.value,
-                unit: this.units[serviceIndex]?.[valueIndex] ?? '',
                 time: v.response.time,
+                ...this.shownValue(serviceIndex, valueIndex, v.response.value),
             });
             if (meta.functionName && meta.aspectName) {
                 aspectOf.set(tiles[tiles.length - 1], meta.aspectName);
@@ -415,8 +573,7 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
                 const row: ServiceRow = {
                     label: tile?.label ?? path.split('.').slice(prefix).join('.'),
                     path,
-                    value: v.response.value,
-                    unit: this.units[serviceIndex]?.[valueIndex] ?? '',
+                    ...this.shownValue(serviceIndex, valueIndex, v.response.value),
                 };
                 const empty = row.value === null;
                 (tile ? (empty ? emptyAspect : aspectRows) : (empty ? emptyOther : otherRows)).push(row);
@@ -431,6 +588,28 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
         });
     }
 
+
+    /** The value to show: converted to the base characteristic where a conversion is given and succeeds, else raw. */
+    private shownValue(serviceIndex: number, valueIndex: number, raw: TimeValuePairModel['value']): ShownValue {
+        const rawUnit = this.units[serviceIndex]?.[valueIndex] ?? '';
+        const conversion = this.conversions[serviceIndex]?.[valueIndex];
+        const converted = conversion !== undefined && raw !== null ? convertValue(raw, conversion) : undefined;
+        if (conversion === undefined || converted === undefined) {
+            return { value: raw, unit: rawUnit, rawValue: raw, rawUnit, converted: false };
+        }
+        return { value: converted, unit: conversion.unit, rawValue: raw, rawUnit, converted: true };
+    }
+
+    /** Path, raw value and raw unit for a converted tile; the shown value is the converted one. */
+    tileTooltip(tile: ValueTile): string {
+        const value = tile.converted ? rawText(tile.rawValue, tile.rawUnit) : String(tile.value);
+        return tile.path + ': ' + value + ' (' + tile.serviceName + ')';
+    }
+
+    /** The path, and for a converted row also the raw value with its raw unit. */
+    rowTooltip(row: ServiceRow): string {
+        return row.converted ? row.path + ': ' + rawText(row.rawValue, row.rawUnit) : row.path;
+    }
 
     /** Whether a service has anything to list under the current setting of the toggle. */
     tableHasRows(table: ServiceTable): boolean {
@@ -557,6 +736,16 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
     }
 }
 
+/** Whether time `a` is strictly later than time `b`; a time that is missing or not readable is the oldest. */
+function isNewerThan(a: string | null, b: string | null): boolean {
+    const first = a === null ? undefined : parseTimestamp(a)?.valueOf();
+    const second = b === null ? undefined : parseTimestamp(b)?.valueOf();
+    if (first === undefined) {
+        return false;
+    }
+    return second === undefined || first > second;
+}
+
 /** Numbers with a fraction to two decimals, below 1 to three significant digits; everything else unchanged. */
 export function formatValue(value: TimeValuePairModel['value']): string {
     if (typeof value !== 'number' || Number.isInteger(value)) {
@@ -564,6 +753,28 @@ export function formatValue(value: TimeValuePairModel['value']): string {
     }
     const rounded = Math.abs(value) >= 1 ? Math.round(value * 100) / 100 : Number(value.toPrecision(3));
     return String(rounded);
+}
+
+/**
+ * The value converted to the base characteristic, or undefined where the conversion fails or gives no plain value
+ * (an object or an array); the raw value is shown then.
+ */
+function convertValue(raw: NonNullable<TimeValuePairModel['value']>, conversion: ValueConversion): TimeValuePairModel['value'] | undefined {
+    let result: unknown;
+    try {
+        result = convert(raw, conversion.from, conversion.to, conversion.extensions);
+    } catch (e) {
+        // any failure, expected or not, leaves the raw value: one value must not take the others with it
+        if (!(e instanceof ConversionError)) {
+            console.error('unexpected error converting a device value', e);
+        }
+        return undefined;
+    }
+    return result === undefined || typeof result === 'object' ? undefined : result as TimeValuePairModel['value'];
+}
+
+function rawText(value: TimeValuePairModel['value'], unit: string): string {
+    return String(value) + (unit ? ' ' + unit : '');
 }
 
 function lastSegment(path: string): string {

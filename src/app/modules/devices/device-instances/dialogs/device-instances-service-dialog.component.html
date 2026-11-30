@@ -33,7 +33,7 @@
 
   <ng-template #valueRow let-row="row" let-cls="cls">
     <tr [class]="cls">
-      <td class="field" [matTooltip]="row.path">{{row.label}}</td>
+      <td class="field" [matTooltip]="rowTooltip(row)">{{row.label}}</td>
       <td class="value">{{row.value !== null ? row.value : 'N/A'}}@if (row.value !== null && row.unit) {<span class="unit"> {{row.unit}}</span>}</td>
     </tr>
   </ng-template>
@@ -165,7 +165,7 @@
       } @else {
         <div class="tiles">
           @for (tile of tiles; track $index) {
-            <div class="tile" [matTooltip]="tile.path + ': ' + tile.value + ' (' + tile.serviceName + ')'" matTooltipPosition="above">
+            <div class="tile" [matTooltip]="tileTooltip(tile)" matTooltipPosition="above">
               <span class="tile-field">{{tile.label}}</span>
               @if (tile.showService) {
                 <span class="tile-service">{{tile.serviceName}}</span>

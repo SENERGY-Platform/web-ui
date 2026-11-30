@@ -17,24 +17,28 @@
 import { Injectable, inject } from '@angular/core';
 import { DeviceInstanceModel, DeviceInstanceWithDeviceTypeModel } from './device-instances.model';
 import { MatDialog, MatDialogConfig, MatDialogRef } from '@angular/material/dialog';
-import { DeviceInstancesServiceDialogComponent, ValueMeta } from '../dialogs/device-instances-service-dialog.component';
+import { DeviceInstancesServiceDialogComponent, ValueConversion, ValueMeta } from '../dialogs/device-instances-service-dialog.component';
 import {
     contentVariableAspectIds,
     DeviceTypeAspectNodeModel, DeviceTypeCharacteristicsModel,
     DeviceTypeFunctionModel,
-    DeviceTypeModel
+    DeviceTypeModel,
+    DeviceTypeProtocolModel
 } from '../../../metadata/device-types-overview/shared/device-type.model';
 import { DeviceTypeService } from '../../../metadata/device-types-overview/shared/device-type.service';
+import { ConceptsService } from '../../../metadata/concepts/shared/concepts.service';
+import { ConceptsCharacteristicsModel } from '../../../metadata/concepts/shared/concepts-characteristics.model';
 import { DeviceInstancesEditDialogComponent } from '../dialogs/device-instances-edit-dialog.component';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { DeviceInstancesService } from './device-instances.service';
 import { DeviceInstancesSelectDialogComponent } from '../dialogs/device-instances-select-dialog.component';
-import { forkJoin, Observable } from 'rxjs';
+import { forkJoin, Observable, of } from 'rxjs';
 import { LastValuesRequestElementTimescaleModel } from '../../../../widgets/shared/export-data.model';
 import { map, concatMap } from 'rxjs/operators';
 import { DeviceInstancesReplaceDialogComponent } from '../dialogs/device-instances-replace-dialog/device-instances-replace-dialog.component';
 import { snackError, snackSuccess } from 'src/app/core/services/snack-bar-messages';
 import { dialogSize } from '../../../../core/dialog-size';
+import { environment } from '../../../../../environments/environment';
 
 @Injectable({
     providedIn: 'root',
@@ -44,6 +48,7 @@ export class DeviceInstancesDialogService {
     private deviceTypeService = inject(DeviceTypeService);
     private snackBar = inject(MatSnackBar);
     private deviceInstancesService = inject(DeviceInstancesService);
+    private conceptsService = inject(ConceptsService);
 
 
     openDeviceSelectDialog(): Observable<string[] | null | undefined> {
@@ -63,25 +68,33 @@ export class DeviceInstancesDialogService {
         obs.push(this.deviceTypeService.getAspectNodesWithMeasuringFunction());
         obs.push(this.deviceTypeService.getLeafCharacteristics());
         obs.push(this.deviceTypeService.getDeviceType(deviceTypeId));
+        // the protocols name the segments of a live event; without a broker URL nothing decodes events, so none are loaded
+        obs.push(environment.deviceEventsMqttUrl ? this.deviceTypeService.getProtocols(1000, 0, 'name', 'asc') : of([]));
 
         forkJoin(obs).subscribe((results) => {
             const functions: DeviceTypeFunctionModel[] = results[0]; // forkJoin preserves order
             const aspects: DeviceTypeAspectNodeModel[] = results[1];
             const characteristics: DeviceTypeCharacteristicsModel[] = results[2];
             const deviceType: DeviceTypeModel | null = results[3];
+            const protocols: DeviceTypeProtocolModel[] = results[4];
 
             const lastValueElements: LastValuesRequestElementTimescaleModel[] = [];
             const serviceOutputCounts: number[] = [];
             const descriptions: string[][] = [];
             const units: string[][] = [];
             const valueMeta: ValueMeta[][] = [];
+            const conversionSources: (ConversionSource | undefined)[][] = [];
+            const outputPaths: string[][][] = [];
             deviceType?.services.forEach((service, serviceIndex) => {
                 serviceOutputCounts[serviceIndex] = 0;
                 const serviceDescriptions: string[] = [];
                 const serviceUnits: string[] = [];
                 const serviceMeta: ValueMeta[] = [];
+                const serviceSources: (ConversionSource | undefined)[] = [];
+                const serviceOutputPaths: string[][] = [];
                 service.outputs?.forEach(output => {
                     const paths = this.deviceTypeService.getValuePathsAndContentVariables(output.content_variable);
+                    serviceOutputPaths.push(paths.map(p => p.path));
                     paths.forEach((path) => {
                         lastValueElements.push({
                             deviceId,
@@ -116,6 +129,8 @@ export class DeviceInstancesDialogService {
                             isTimestamp: characteristicName.startsWith('Timestamp'),
                         });
                         serviceUnits.push(characteristics.find(a => a.id === path.contentVariable.characteristic_id && !!a.id)?.display_unit ?? '');
+                        const characteristicId = path.contentVariable.characteristic_id;
+                        serviceSources.push(characteristicId && fn?.concept_id ? { from: characteristicId, conceptId: fn.concept_id } : undefined);
                         if (serviceOutputCounts.length <= serviceIndex) {
                             serviceOutputCounts.push(0);
                         }
@@ -125,27 +140,39 @@ export class DeviceInstancesDialogService {
                 descriptions.push(serviceDescriptions);
                 units.push(serviceUnits);
                 valueMeta.push(serviceMeta);
+                conversionSources.push(serviceSources);
+                outputPaths.push(serviceOutputPaths);
             });
-            const dialogConfig = new MatDialogConfig();
-            dialogConfig.disableClose = false;
-            Object.assign(dialogConfig, dialogSize('xl'));
-            if (deviceType) {
-                dialogConfig.data = {
-                    device,
-                    services: deviceType.services,
-                    lastValueElements,
-                    deviceType,
-                    serviceOutputCounts,
-                    descriptions,
-                    units,
-                    valueMeta,
-                    canEdit: onEdit !== undefined,
-                };
-            }
-            this.dialog.open(DeviceInstancesServiceDialogComponent, dialogConfig).afterClosed().subscribe(result => {
-                if (result === 'edit') {
-                    onEdit?.();
+            // forkJoin([]) never emits, so the concepts are asked for only when a function has one
+            const conceptIds = [...new Set(conversionSources.flat().map(s => s?.conceptId).filter((id): id is string => !!id))];
+            const concepts$: Observable<ConceptsCharacteristicsModel[]> = conceptIds.length > 0
+                ? this.conceptsService.getConceptsWithCharacteristics({ ids: conceptIds, limit: conceptIds.length }).pipe(map(res => res.result))
+                : of([]);
+            concepts$.subscribe(concepts => {
+                const dialogConfig = new MatDialogConfig();
+                dialogConfig.disableClose = false;
+                Object.assign(dialogConfig, dialogSize('xl'));
+                if (deviceType) {
+                    dialogConfig.data = {
+                        device,
+                        services: deviceType.services,
+                        lastValueElements,
+                        deviceType,
+                        serviceOutputCounts,
+                        descriptions,
+                        units,
+                        valueMeta,
+                        conversions: valueConversions(conversionSources, concepts),
+                        protocols: protocols.filter(p => deviceType.services.some(service => service.protocol_id === p.id)),
+                        outputPaths,
+                        canEdit: onEdit !== undefined,
+                    };
                 }
+                this.dialog.open(DeviceInstancesServiceDialogComponent, dialogConfig).afterClosed().subscribe(result => {
+                    if (result === 'edit') {
+                        onEdit?.();
+                    }
+                });
             });
         });
     }
@@ -252,4 +279,29 @@ export class DeviceInstancesDialogService {
 
         return this.dialog.open(DeviceInstancesReplaceDialogComponent, dialogConfig);
     }
+}
+
+/** The characteristic a value arrives in and the concept of its function, which says what the value is measured as. */
+export interface ConversionSource {
+    from: string;
+    conceptId: string;
+}
+
+/**
+ * Per output path, the conversion to the base characteristic of its function's concept; undefined where the value
+ * already has that characteristic or the concept is unknown.
+ */
+export function valueConversions(sources: (ConversionSource | undefined)[][], concepts: ConceptsCharacteristicsModel[]): (ValueConversion | undefined)[][] {
+    return sources.map(service => service.map(source => {
+        const concept = concepts.find(c => c.id === source?.conceptId);
+        if (source === undefined || !concept?.base_characteristic_id || concept.base_characteristic_id === source.from) {
+            return undefined;
+        }
+        return {
+            from: source.from,
+            to: concept.base_characteristic_id,
+            extensions: concept.conversions ?? [],
+            unit: concept.characteristics.find(c => c.id === concept.base_characteristic_id)?.display_unit ?? '',
+        };
+    }));
 }

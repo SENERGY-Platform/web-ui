@@ -19,6 +19,8 @@ import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { createSpyFromClass, Spy } from 'jasmine-auto-spies';
 import { of, Subject } from 'rxjs';
+import { ConceptsService } from '../../../metadata/concepts/shared/concepts.service';
+import { environment } from '../../../../../environments/environment';
 import { DeviceTypeService } from '../../../metadata/device-types-overview/shared/device-type.service';
 import { DeviceInstancesServiceDialogComponent } from '../dialogs/device-instances-service-dialog.component';
 import { DeviceInstanceModel } from './device-instances.model';
@@ -27,6 +29,7 @@ import { DeviceInstancesService } from './device-instances.service';
 
 describe('DeviceInstancesDialogService data dialog', () => {
     let deviceTypeService: Spy<DeviceTypeService>;
+    let conceptsService: Spy<ConceptsService>;
     let dialog: jasmine.SpyObj<MatDialog>;
     let afterClosed: Subject<unknown>;
     let service: DeviceInstancesDialogService;
@@ -46,6 +49,9 @@ describe('DeviceInstancesDialogService data dialog', () => {
         deviceTypeService.getAspectNodesWithMeasuringFunction.and.returnValue(of([{ id: 'a1', name: 'Air' }] as never));
         deviceTypeService.getLeafCharacteristics.and.returnValue(of([{ id: 'c1', name: 'kWh', display_unit: 'kWh' }] as never));
         deviceTypeService.getDeviceType.and.returnValue(of(deviceType as never));
+        deviceTypeService.getProtocols.and.returnValue(of([] as never));
+        conceptsService = createSpyFromClass(ConceptsService);
+        conceptsService.getConceptsWithCharacteristics.and.returnValue(of({ result: [], total: 0 } as never));
         deviceTypeService.getValuePathsAndContentVariables.and.returnValue([
             { path: 'value.total', contentVariable: { function_id: 'f1', characteristic_id: 'c1', aspect_ids: ['a1'] } },
             { path: 'value.power', contentVariable: { function_id: 'f1' } },
@@ -57,6 +63,7 @@ describe('DeviceInstancesDialogService data dialog', () => {
             providers: [
                 { provide: MatDialog, useValue: dialog },
                 { provide: DeviceTypeService, useValue: deviceTypeService },
+                { provide: ConceptsService, useValue: conceptsService },
                 { provide: MatSnackBar, useValue: {} },
                 { provide: DeviceInstancesService, useValue: {} },
             ],
@@ -134,5 +141,101 @@ describe('DeviceInstancesDialogService data dialog', () => {
 
         service.openDeviceServiceDialog(device);
         expect((dialog.open.calls.mostRecent().args[1] as { data: Record<string, unknown> }).data['canEdit']).toBeFalse();
+    });
+
+    describe('conversion to the base characteristic', () => {
+        const conversionData = () => (dialog.open.calls.mostRecent().args[1] as { data: Record<string, unknown> }).data['conversions'] as ({ from: string; to: string; unit: string; extensions: unknown[] } | undefined)[][];
+        const concept = (extra: object = {}) => ({
+            id: 'concept1',
+            base_characteristic_id: 'c-base',
+            conversions: [{ from: 'c-fahrenheit', to: 'c-base', distance: 1, formula: 'x', placeholder: 'x' }],
+            characteristics: [{ id: 'c-base', display_unit: '°C' }, { id: 'c-fahrenheit', display_unit: '°F' }],
+            ...extra,
+        });
+
+        beforeEach(() => {
+            deviceTypeService.getMeasuringFunctions.and.returnValue(of([
+                { id: 'f1', display_name: 'Get-Temperature', concept_id: 'concept1' },
+                { id: 'f2', display_name: 'Get-Count' },
+            ] as never));
+        });
+
+        it('asks for no concepts when no function has a concept id', () => {
+            deviceTypeService.getMeasuringFunctions.and.returnValue(of([{ id: 'f1', display_name: 'Get energy' }] as never));
+            deviceTypeService.getValuePathsAndContentVariables.and.returnValue([
+                { path: 'v', contentVariable: { function_id: 'f1', characteristic_id: 'c1' } },
+            ] as never);
+            service.openDeviceServiceDialog(device);
+
+            expect(conceptsService.getConceptsWithCharacteristics).not.toHaveBeenCalled();
+            expect(dialog.open).toHaveBeenCalledTimes(1);
+            expect(conversionData()).toEqual([[undefined], []]);
+        });
+
+        it('asks once for the distinct concepts of the functions', () => {
+            deviceTypeService.getValuePathsAndContentVariables.and.returnValue([
+                { path: 'a', contentVariable: { function_id: 'f1', characteristic_id: 'c-fahrenheit' } },
+                { path: 'b', contentVariable: { function_id: 'f1', characteristic_id: 'c-base' } },
+            ] as never);
+            conceptsService.getConceptsWithCharacteristics.and.returnValue(of({ result: [concept()], total: 1 } as never));
+            service.openDeviceServiceDialog(device);
+
+            expect(conceptsService.getConceptsWithCharacteristics).toHaveBeenCalledOnceWith({ ids: ['concept1'], limit: 1 });
+        });
+
+        it('converts only where the characteristic differs from the base characteristic, and takes the unit from the base characteristic', () => {
+            deviceTypeService.getValuePathsAndContentVariables.and.returnValue([
+                { path: 'a', contentVariable: { function_id: 'f1', characteristic_id: 'c-fahrenheit' } },
+                { path: 'b', contentVariable: { function_id: 'f1', characteristic_id: 'c-base' } },
+                { path: 'c', contentVariable: { function_id: 'f2', characteristic_id: 'c-fahrenheit' } },
+                { path: 'd', contentVariable: { function_id: 'f1' } },
+            ] as never);
+            conceptsService.getConceptsWithCharacteristics.and.returnValue(of({ result: [concept()], total: 1 } as never));
+            service.openDeviceServiceDialog(device);
+
+            const [first] = conversionData();
+            expect(first[0]).toEqual({ from: 'c-fahrenheit', to: 'c-base', unit: '°C', extensions: concept().conversions });
+            expect(first[1]).toBeUndefined(); // already the base characteristic
+            expect(first[2]).toBeUndefined(); // function without a concept
+            expect(first[3]).toBeUndefined(); // no characteristic to convert from
+        });
+
+        it('shows the raw value when the concept is not found or has no base characteristic', () => {
+            deviceTypeService.getValuePathsAndContentVariables.and.returnValue([
+                { path: 'a', contentVariable: { function_id: 'f1', characteristic_id: 'c-fahrenheit' } },
+            ] as never);
+            conceptsService.getConceptsWithCharacteristics.and.returnValue(of({ result: [], total: 0 } as never));
+            service.openDeviceServiceDialog(device);
+            expect(conversionData()[0][0]).toBeUndefined();
+
+            conceptsService.getConceptsWithCharacteristics.and.returnValue(of({ result: [concept({ base_characteristic_id: '' })], total: 1 } as never));
+            service.openDeviceServiceDialog(device);
+            expect(conversionData()[0][0]).toBeUndefined();
+        });
+    });
+
+    describe('live values', () => {
+        const originalUrl = environment.deviceEventsMqttUrl;
+        afterEach(() => environment.deviceEventsMqttUrl = originalUrl);
+
+        it('loads no protocols and passes none without a broker URL', () => {
+            environment.deviceEventsMqttUrl = '';
+            service.openDeviceServiceDialog(device);
+
+            expect(deviceTypeService.getProtocols).not.toHaveBeenCalled();
+            expect((dialog.open.calls.mostRecent().args[1] as { data: Record<string, unknown> }).data['protocols']).toEqual([]);
+        });
+
+        it('passes the protocols of the services and the value paths per output', () => {
+            environment.deviceEventsMqttUrl = 'wss://broker.example/mqtt';
+            deviceTypeService.getDeviceType.and.returnValue(of({ ...deviceType, services: [{ ...deviceType.services[0], protocol_id: 'p1' }, deviceType.services[1]] } as never));
+            deviceTypeService.getProtocols.and.returnValue(of([{ id: 'p1', protocol_segments: [] }, { id: 'p2', protocol_segments: [] }] as never));
+            service.openDeviceServiceDialog(device);
+
+            const data = (dialog.open.calls.mostRecent().args[1] as { data: Record<string, unknown> }).data;
+            expect(deviceTypeService.getProtocols).toHaveBeenCalledTimes(1);
+            expect(data['protocols']).toEqual([{ id: 'p1', protocol_segments: [] }] as never);
+            expect(data['outputPaths']).toEqual([[['value.total', 'value.power']], []]);
+        });
     });
 });

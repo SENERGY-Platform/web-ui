@@ -14,23 +14,24 @@
  * limitations under the License.
  */
 
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testing';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { provideNativeDateAdapter } from '@angular/material/core';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { createSpyFromClass, Spy } from 'jasmine-auto-spies';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { environment } from '../../../../../environments/environment';
 import { provideAppCharts } from '../../../../core/charts/provide-app-charts';
 import { AuthorizationService } from '../../../../core/services/authorization.service';
 import { ErrorHandlerService } from '../../../../core/services/error-handler.service';
 import { ExportDataService } from '../../../../widgets/shared/export-data.service';
-import { DeviceTypeModel, DeviceTypeServiceModel } from '../../../metadata/device-types-overview/shared/device-type.model';
+import { DeviceEvent, DeviceEventsService } from '../../../../widgets/shared/device-events.service';
+import { DeviceTypeModel, DeviceTypeProtocolModel, DeviceTypeServiceModel } from '../../../metadata/device-types-overview/shared/device-type.model';
 import { By } from '@angular/platform-browser';
 import { MatTooltip } from '@angular/material/tooltip';
 import { Attribute, DeviceInstanceModel } from '../shared/device-instances.model';
 import { DeviceInstancesService } from '../shared/device-instances.service';
-import { DeviceInstancesServiceDialogComponent, formatValue, ValueMeta } from './device-instances-service-dialog.component';
+import { DeviceInstancesServiceDialogComponent, formatValue, POLL_INTERVAL_MS, ValueConversion, ValueMeta } from './device-instances-service-dialog.component';
 
 describe('DeviceInstancesServiceDialogComponent', () => {
     let fixture: ComponentFixture<DeviceInstancesServiceDialogComponent>;
@@ -41,6 +42,8 @@ describe('DeviceInstancesServiceDialogComponent', () => {
     let dialogRef: Spy<MatDialogRef<DeviceInstancesServiceDialogComponent>>;
     let fetchSpy: jasmine.Spy;
     let clicked: HTMLAnchorElement[];
+    let events: Subject<DeviceEvent>;
+    let watch: jasmine.Spy;
 
     let device: DeviceInstanceModel;
     const services = [
@@ -62,7 +65,10 @@ describe('DeviceInstancesServiceDialogComponent', () => {
         ({ hasAspect, aspectName, characteristicName, functionName, isTimestamp });
     const defaultMeta = [[meta(true, 'Energy', 'kWh'), meta(false)], [meta(false)]];
 
-    function create(options: { history?: boolean; canEdit?: boolean; elements?: typeof lastValueElements; counts?: number[]; values?: typeof lastValues; meta?: ValueMeta[][]; descriptions?: string[][]; developer?: boolean; attributes?: Attribute[]; nimbuses?: DeviceInstanceModel[] } = {}) {
+    function create(options: { history?: boolean; canEdit?: boolean; elements?: typeof lastValueElements; counts?: number[]; values?: typeof lastValues; meta?: ValueMeta[][]; units?: string[][]; conversions?: (ValueConversion | undefined)[][]; descriptions?: string[][]; developer?: boolean; attributes?: Attribute[]; nimbuses?: DeviceInstanceModel[]; services?: DeviceTypeServiceModel[]; protocols?: DeviceTypeProtocolModel[]; outputPaths?: string[][][] } = {}) {
+        const dialogServices = options.services ?? services;
+        events = new Subject<DeviceEvent>();
+        watch = jasmine.createSpy('watch').and.returnValue(events);
         exportData = createSpyFromClass(ExportDataService);
         instances = createSpyFromClass(DeviceInstancesService);
         authorization = createSpyFromClass(AuthorizationService);
@@ -87,15 +93,19 @@ describe('DeviceInstancesServiceDialogComponent', () => {
                 { provide: ExportDataService, useValue: exportData },
                 { provide: DeviceInstancesService, useValue: instances },
                 { provide: AuthorizationService, useValue: authorization },
+                { provide: DeviceEventsService, useValue: { watch } },
                 { provide: ErrorHandlerService, useValue: createSpyFromClass(ErrorHandlerService) },
                 { provide: MatDialogRef, useValue: dialogRef },
                 {
                     provide: MAT_DIALOG_DATA, useValue: {
-                        device, services, lastValueElements: options.elements ?? lastValueElements, serviceOutputCounts: options.counts ?? [2, 1], canEdit: options.canEdit ?? false,
-                        deviceType: { id: 'dt1', services } as unknown as DeviceTypeModel,
+                        device, services: dialogServices, lastValueElements: options.elements ?? lastValueElements, serviceOutputCounts: options.counts ?? [2, 1], canEdit: options.canEdit ?? false,
+                        deviceType: { id: 'dt1', services: dialogServices } as unknown as DeviceTypeModel,
                         descriptions: options.descriptions ?? [['total', 'power'], ['state']],
-                        units: [['kWh', ''], ['']],
+                        units: options.units ?? [['kWh', ''], ['']],
                         valueMeta: options.meta ?? defaultMeta,
+                        conversions: options.conversions,
+                        protocols: options.protocols,
+                        outputPaths: options.outputPaths,
                     }
                 },
             ],
@@ -496,6 +506,70 @@ describe('DeviceInstancesServiceDialogComponent', () => {
         expect(fixture.nativeElement.querySelectorAll('details.fold button.copy').length).toBe(0);
     });
 
+    describe('conversion to the base characteristic of the concept', () => {
+        const celsius = 'urn:infai:ses:characteristic:5ba31623-0ccb-4488-bfb7-f73b50e03b5a';
+        const kelvin = 'urn:infai:ses:characteristic:75b2d113-1d03-4ef8-977a-8dbcbb31a683';
+        const rawUnits = [['degC', ''], ['']];
+        const toKelvin: ValueConversion = { from: celsius, to: kelvin, extensions: [], unit: 'K' };
+        const tileText = () => (fixture.nativeElement.querySelector('.tile-value') as HTMLElement).textContent?.replace(/\s+/g, ' ').trim();
+
+        it('shows the converted value with the base unit on the tile and in the services table', () => {
+            create({ units: rawUnits, conversions: [[toKelvin, undefined], [undefined]] });
+
+            expect(component.tiles[0].value).toBe(285.65);
+            expect(component.tiles[0].unit).toBe('K');
+            expect(tileText()).toBe('285.65 K');
+            expect(rowTexts()).toEqual(['Energy 285.65 K', 'state ok']);
+        });
+
+        it('shows the raw value with its raw unit in the tooltips of a converted tile and row', () => {
+            create({ units: rawUnits, conversions: [[toKelvin, undefined], [undefined]] });
+            const tileTip = fixture.debugElement.query(By.css('.tile')).injector.get(MatTooltip);
+            const rowTip = fixture.debugElement.query(By.css('.services-fold td.field')).injector.get(MatTooltip);
+
+            expect(tileTip.message).toBe('value.total: 12.5 degC (Energy)');
+            expect(rowTip.message).toBe('value.total: 12.5 degC');
+        });
+
+        it('leaves the raw unit out of the tooltip when the raw characteristic gives none', () => {
+            create({ units: [['', ''], ['']], conversions: [[toKelvin, undefined], [undefined]] });
+
+            expect(fixture.debugElement.query(By.css('.tile')).injector.get(MatTooltip).message).toBe('value.total: 12.5 (Energy)');
+            expect(fixture.debugElement.query(By.css('.services-fold td.field')).injector.get(MatTooltip).message).toBe('value.total: 12.5');
+        });
+
+        it('keeps the raw value and unit where the conversion fails', () => {
+            const noEdge: ValueConversion = { from: celsius, to: 'urn:infai:ses:characteristic:no-such-edge', extensions: [], unit: 'X' };
+            create({ units: rawUnits, conversions: [[noEdge, undefined], [undefined]] });
+
+            expect(component.tiles[0].value).toBe(12.5);
+            expect(component.tiles[0].unit).toBe('degC');
+            expect(tileText()).toBe('12.5 degC');
+            expect(rowTexts()).toEqual(['Energy 12.5 degC', 'state ok']);
+            expect(fixture.debugElement.query(By.css('.tile')).injector.get(MatTooltip).message).toBe('value.total: 12.5 (Energy)');
+        });
+
+        it('applies a conversion extension of the concept instead of the built-in edge', () => {
+            const plusTwoHundredSeventyThree: ValueConversion = {
+                from: celsius, to: kelvin, unit: 'K',
+                extensions: [{ from: celsius, to: kelvin, distance: 0, formula: 'x + 273', placeholder_name: 'x' }],
+            };
+            create({ units: rawUnits, conversions: [[plusTwoHundredSeventyThree, undefined], [undefined]] });
+
+            expect(component.tiles[0].value).toBe(285.5);
+            expect(rowTexts()).toEqual(['Energy 285.5 K', 'state ok']);
+        });
+
+        it('shows a value without a conversion as it arrives, with the raw tooltip', () => {
+            create({ units: rawUnits, conversions: [[undefined, undefined], [undefined]] });
+
+            expect(tileText()).toBe('12.5 degC');
+            expect(rowTexts()).toEqual(['Energy 12.5 degC', 'state ok']);
+            expect(fixture.debugElement.query(By.css('.tile')).injector.get(MatTooltip).message).toBe('value.total: 12.5 (Energy)');
+            expect(fixture.debugElement.query(By.css('.services-fold td.field')).injector.get(MatTooltip).message).toBe('value.total');
+        });
+    });
+
     it('shows the unit only where the characteristic gives one', () => {
         create({ meta: [[meta(true), meta(true)], [meta(true)]] });
 
@@ -623,6 +697,171 @@ describe('DeviceInstancesServiceDialogComponent', () => {
             // an empty id list would list every device of the user
             expect(instances.getDeviceListByIds).not.toHaveBeenCalled();
             expect(fixture.nativeElement.querySelector('table.receivers')).toBeNull();
+        });
+    });
+
+    describe('live values', () => {
+        const celsius = 'urn:infai:ses:characteristic:5ba31623-0ccb-4488-bfb7-f73b50e03b5a';
+        const kelvin = 'urn:infai:ses:characteristic:75b2d113-1d03-4ef8-977a-8dbcbb31a683';
+        const toKelvin: ValueConversion = { from: celsius, to: kelvin, extensions: [], unit: 'K' };
+        const liveServices = [
+            {
+                id: 'urn:service:a', local_id: 'svc-a', name: 'Energy', description: '', protocol_id: 'p1',
+                outputs: [{ protocol_segment_id: 'seg', serialization: 'json', content_variable: { name: 'value' } }],
+            },
+            { id: 'urn:service:b', local_id: 'svc-b', name: 'Status', description: '', protocol_id: 'p1', outputs: [] },
+        ] as unknown as DeviceTypeServiceModel[];
+        // p1 is a protocol of the senergy-platform-connector, p2 one of another connector
+        const protocols = [
+            { id: 'p1', name: 'standard-connector', constraints: ['senergy_connector_local_id'], protocol_segments: [{ id: 'seg', name: 'metrics' }] },
+            { id: 'p2', name: 'mqtt', constraints: [], protocol_segments: [{ id: 'seg', name: 'metrics' }] },
+        ] as unknown as DeviceTypeProtocolModel[];
+        const onLive = (): ((live: boolean) => void) => watch.calls.mostRecent().args[2];
+        const outputPaths = [[['value.total', 'value.power']], [['state']]];
+        const live = (extra: Parameters<typeof create>[0] = {}) => create({
+            services: liveServices, protocols, outputPaths, units: [['degC', ''], ['']], conversions: [[toKelvin, undefined], [undefined]], ...extra,
+        });
+        const event = (total: number, stamp: string, service = 'svc-a'): DeviceEvent => ({
+            serviceLocalId: service,
+            payload: { metrics: JSON.stringify({ total }), timestamp_rfc3339nano: stamp },
+            receivedAt: new Date('2026-03-01T10:00:09Z'),
+        });
+        const tileText = () => (fixture.nativeElement.querySelector('.tile-value') as HTMLElement).textContent?.replace(/\s+/g, ' ').trim();
+
+        beforeEach(() => device.owner_id = 'owner-1');
+
+        it('watches the events of the device, and only when the senergy-platform-connector serves one of its services', () => {
+            live();
+            expect(watch).toHaveBeenCalledOnceWith('owner-1', 'local-1', jasmine.any(Function));
+
+            TestBed.resetTestingModule();
+            create({ services: liveServices });
+            expect(watch).not.toHaveBeenCalled();
+
+            TestBed.resetTestingModule();
+            create({ services: liveServices.map(s => ({ ...s, protocol_id: 'p2' })), protocols, outputPaths });
+            expect(watch).not.toHaveBeenCalled();
+        });
+
+        it('updates the tile and its converted value from a newer live event, keeping the raw value', () => {
+            live();
+            expect(tileText()).toBe('285.65 K');
+
+            events.next(event(20, '2026-03-01T10:00:05.123456789Z'));
+            fixture.detectChanges();
+
+            expect(tileText()).toBe('293.15 K');
+            expect(component.tiles[0].rawValue).toBe(20);
+            expect(component.tiles[0].time).toBe('2026-03-01T10:00:05.123Z');
+            expect(rowTexts()[0]).toBe('Energy 293.15 K');
+            expect(component.refreshedAt).toEqual(new Date('2026-03-01T10:00:09Z'));
+            expect(component.lastMessageTime).toEqual(new Date('2026-03-01T10:00:05.123Z'));
+            expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(1);
+        });
+
+        it('ignores an event that is not newer than the value, or of another service', () => {
+            live();
+            events.next(event(20, '2026-03-01T09:59:59Z'));
+            events.next(event(21, '2026-03-01T10:00:00Z'));
+            events.next(event(22, '2026-03-01T10:00:05Z', 'svc-other'));
+            fixture.detectChanges();
+
+            expect(tileText()).toBe('285.65 K');
+        });
+
+        it('does not let an older HTTP answer overwrite a newer live value, even one that arrives late', () => {
+            live();
+            const late = new Subject<typeof lastValues>();
+            exportData.getLastValuesTimescale.and.returnValue(late as never);
+            component.refresh();
+            events.next(event(20, '2026-03-01T10:00:05Z'));
+            late.next(lastValues); // read before the event, answered after it
+            fixture.detectChanges();
+
+            expect(tileText()).toBe('293.15 K');
+            // the values the event did not carry still come from the answer
+            expect(component.lastValueArray[1][0].response.value).toBe('ok');
+        });
+
+        it('takes an HTTP answer that is newer than the live value', () => {
+            live();
+            events.next(event(20, '2026-03-01T10:00:05Z'));
+            exportData.getLastValuesTimescale.and.returnValue(of([{ time: '2026-03-01T10:01:00Z', value: 30 }, lastValues[1], lastValues[2]] as never));
+            component.refresh();
+            fixture.detectChanges();
+
+            expect(tileText()).toBe('303.15 K');
+        });
+
+        it('keeps the values on screen when a reload fails', () => {
+            live();
+            exportData.getLastValuesTimescale.and.returnValue(new Subject<never>().pipe() as never);
+            const failing = new Subject<never>();
+            exportData.getLastValuesTimescale.and.returnValue(failing as never);
+            component.refresh();
+            failing.error(new Error('down'));
+
+            expect(component.errorOccured).toBeFalse();
+            expect(component.valuesLoaded).toBeTrue();
+        });
+
+        it('stops listening and polling when the dialog is destroyed', fakeAsync(() => {
+            live();
+            fixture.destroy();
+            tick(3 * POLL_INTERVAL_MS);
+
+            expect(events.observed).toBeFalse();
+            expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(1);
+        }));
+
+        describe('polling', () => {
+            it('reloads the values every 10 s, and only the values', fakeAsync(() => {
+                live();
+                tick(POLL_INTERVAL_MS - 1);
+                expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(1);
+                tick(1);
+                expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(2);
+                tick(POLL_INTERVAL_MS);
+                expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(3);
+                expect(exportData.getTimescaleDataAvailability).toHaveBeenCalledTimes(1);
+                expect(instances.getDeviceHistoryV2).toHaveBeenCalledTimes(1);
+                expect(instances.getDeviceInstance).toHaveBeenCalledTimes(1);
+                fixture.destroy();
+            }));
+
+            it('reads the values once when the subscription stands, then stops polling until it is gone', fakeAsync(() => {
+                live();
+                onLive()(true);
+                expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(2);
+                tick(3 * POLL_INTERVAL_MS);
+                expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(2);
+
+                onLive()(false);
+                tick(POLL_INTERVAL_MS);
+                expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(3);
+                fixture.destroy();
+            }));
+
+            it('keeps polling a device with a service another connector serves, although the subscription stands', fakeAsync(() => {
+                live({ services: [liveServices[0], { ...liveServices[1], protocol_id: 'p2', outputs: liveServices[0].outputs }] as DeviceTypeServiceModel[] });
+                onLive()(true);
+                tick(POLL_INTERVAL_MS);
+                expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(3);
+                fixture.destroy();
+            }));
+
+            it('does not reload in a hidden tab, and reloads when the tab becomes visible', fakeAsync(() => {
+                let state: DocumentVisibilityState = 'hidden';
+                spyOnProperty(document, 'visibilityState', 'get').and.callFake(() => state);
+                live();
+                tick(3 * POLL_INTERVAL_MS);
+                expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(1);
+
+                state = 'visible';
+                document.dispatchEvent(new Event('visibilitychange'));
+                expect(exportData.getLastValuesTimescale).toHaveBeenCalledTimes(2);
+                fixture.destroy();
+            }));
         });
     });
 });
