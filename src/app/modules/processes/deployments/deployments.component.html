@@ -100,6 +100,10 @@
             @if (metadataWarnings.get(row.id); as warning) {
               <span class="status-chip warning name-chip" [matTooltip]="warning" matTooltipClass="multiline-tooltip">Metadata missing</span>
             }
+            @if (updateAvailable(row)) {
+              <span class="type-chip name-chip"
+                [matTooltip]="'Model version ' + row.model_version + ', the latest is ' + row.model_latest_version">Update available</span>
+            }
           </td>
         </ng-container>
 
@@ -157,6 +161,9 @@
                 <button mat-menu-item (click)="toggleDeploymentEnabled(row)">
                   <mat-icon>{{row.disabled ? 'toggle_on' : 'toggle_off'}}</mat-icon> {{row.disabled ? 'Switch on' : 'Switch off'}}
                 </button>
+              }
+              @if (userHasDeleteAuthorization && updateAvailable(row)) {
+                <button mat-menu-item (click)="updateDeploymentModel(row)"><mat-icon>upgrade</mat-icon> Update to the latest model version</button>
               }
               @if (userHasDeleteAuthorization) {
                 <button mat-menu-item class="danger" (click)="deleteDeployment(row)"><mat-icon>delete</mat-icon> Delete</button>

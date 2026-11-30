@@ -28,14 +28,17 @@ import {
     EngineDeploymentInput,
     EngineDeploymentListOptions,
     EngineDeploymentVersion,
+    EngineErrorIssue,
     EngineEventReconstruction,
     EngineHistoryVariable,
     EngineInstance,
     EngineInstanceListOptions,
+    EngineModelUpdateInput,
     EngineNetwork,
     EnginePage,
     EngineSchedule,
     EngineScheduleInput,
+    EngineUpdateStrategy,
     EngineVariable,
 } from '../model/automation-engine.model';
 
@@ -79,6 +82,14 @@ export function engineErrorMessage(err: unknown): string {
         return err.status === 0 ? 'the automation-engine is not reachable' : err.status + ' ' + err.statusText;
     }
     return String(err);
+}
+
+/** The issues an error answer of the engine lists per element, empty if it carries none. */
+export function engineErrorIssues(err: unknown): EngineErrorIssue[] {
+    if (err instanceof HttpErrorResponse && err.error && typeof err.error === 'object' && Array.isArray(err.error.issues)) {
+        return err.error.issues;
+    }
+    return [];
 }
 
 /**
@@ -159,6 +170,20 @@ export class AutomationEngineService {
 
     getDeployment(id: string, namespace: string = PROCESSES_NAMESPACE): Observable<EngineDeployment> {
         return this.http.get<EngineDeployment>(this.namespaceUrl(namespace) + '/deployments/' + encodeURIComponent(id));
+    }
+
+    /**
+     * Updates a deployment to the newest version of its process model; the engine answers the deployment, unchanged if it
+     * already was on the newest version. Errors are not caught: the caller shows the message and the issues of a failed
+     * validation (engineErrorMessage, engineErrorIssues).
+     */
+    updateDeploymentModel(
+        id: string,
+        strategy: EngineUpdateStrategy,
+        namespace: string = PROCESSES_NAMESPACE,
+    ): Observable<EngineDeployment> {
+        const body: EngineModelUpdateInput = { update_strategy: strategy };
+        return this.http.post<EngineDeployment>(this.namespaceUrl(namespace) + '/deployments/' + encodeURIComponent(id) + '/model-update', body);
     }
 
     listInstances(options: EngineInstanceListOptions, namespace: string = PROCESSES_NAMESPACE): Observable<EnginePage<EngineInstance>> {

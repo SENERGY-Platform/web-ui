@@ -309,7 +309,8 @@ export class ProcessDeploymentsConfigComponent implements OnInit {
                 element.task.selection.selection_options = [];
             }
         });
-        this.deploymentsService.v2postDeployments(raw, 'sepl', this.networkId).subscribe((resp: { status: number }) => {
+        // a copy has no processId, so it is stored without a model reference
+        this.deploymentsService.v2postDeployments(raw, 'sepl', this.networkId, this.processId).subscribe((resp: { status: number }) => {
             if (resp.status === 200) {
                 snackSuccess(this.snackBar, 'Deployment stored successfully.');
             } else {

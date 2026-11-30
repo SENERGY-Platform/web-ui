@@ -1,0 +1,53 @@
+<!--
+  ~ Copyright 2026 InfAI (CC SES)
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~     http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
+<senergy-dialog-header title="Update deployment" (closed)="close()"></senergy-dialog-header>
+
+<mat-dialog-content>
+  <p>
+    Update "{{data.name}}" from model version {{data.modelVersion}} to {{data.modelLatestVersion}}. Choose what happens to its running instances.
+  </p>
+  <mat-radio-group class="strategies" aria-label="Running instances" required [(ngModel)]="strategy" [disabled]="updating">
+    @for (option of strategies; track option.value) {
+      <mat-radio-button [value]="option.value">{{option.label}}</mat-radio-button>
+    }
+  </mat-radio-group>
+  @if (errorMessage) {
+    <div class="update-error" role="alert">
+      <p>{{errorMessage}}</p>
+      @if (issues.length > 0) {
+        <ul>
+          @for (issue of issues; track $index) {
+            <li>
+              @if (issue.element_id) {
+                <span class="issue-element">{{issue.element_id}}</span>:
+              }
+              {{issue.message}}
+              @if (issue.hint) {
+                <span class="muted">({{issue.hint}})</span>
+              }
+            </li>
+          }
+        </ul>
+      }
+    </div>
+  }
+</mat-dialog-content>
+
+<mat-dialog-actions>
+  <button matButton="outlined" (click)="close()">Cancel</button>
+  <button matButton="filled" [disabled]="updating" (click)="update()">Update</button>
+</mat-dialog-actions>

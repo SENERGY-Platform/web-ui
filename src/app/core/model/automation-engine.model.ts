@@ -51,6 +51,29 @@ export interface EngineDeployment {
     /** the gateway the deployment runs on; empty is the cloud */
     network_id?: string;
     created_at?: string;
+    /** the process model the deployment was made from */
+    model_id?: string;
+    /** the version of the model the deployment is on */
+    model_version?: number;
+    /** newest version of the model; present only while the deployment has a model reference and the model exists */
+    model_latest_version?: number;
+    /** the smart service that manages the deployment; empty when it is a deployment of its own */
+    managed_by?: string;
+}
+
+/** what happens to the running instances when a deployment is updated to the latest model version; the engine's default is restart */
+export type EngineUpdateStrategy = 'restart' | 'drain' | 'stop';
+
+/** body of POST /namespaces/{ns}/deployments/{id}/model-update */
+export interface EngineModelUpdateInput {
+    update_strategy?: EngineUpdateStrategy;
+}
+
+/** one finding of a failed validation, per element of the model */
+export interface EngineErrorIssue {
+    element_id?: string;
+    message: string;
+    hint?: string;
 }
 
 /** model.Page, the answer of the list calls */

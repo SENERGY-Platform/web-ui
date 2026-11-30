@@ -21,6 +21,7 @@ import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http'
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { CamundaVariable } from './deployments-definition.model';
 import { DeploymentsModel } from './deployments.model';
+import { V2DeploymentsPreparedModel } from './deployments-prepared-v2.model';
 import { environment } from '../../../../../environments/environment';
 import { MatDialogModule } from '@angular/material/dialog';
 import {MatSnackBar} from '@angular/material/snack-bar';
@@ -114,6 +115,71 @@ describe('DeploymentsService', () => {
 
             const r = http.expectOne(environment.processServiceUrl + '/v2/deployments/deplid/disabled');
             expect(r.request.body).toEqual({ disabled: false });
+        },
+    ));
+
+    describe('v2postDeployments', () => {
+        const prepared = { name: 'p' } as V2DeploymentsPreparedModel;
+
+        it('should post to the cloud without a model reference unless a model id is given', inject(
+            [DeploymentsService, HttpTestingController],
+            (service: DeploymentsService, http: HttpTestingController) => {
+                service.v2postDeployments(prepared).subscribe(() => {});
+
+                const r = http.expectOne(environment.processDeploymentUrl + '/v3/deployments?source=sepl');
+                expect(r.request.method).toBe('POST');
+                expect(r.request.body).toEqual(prepared);
+            },
+        ));
+
+        it('should append the encoded model id on the cloud', inject(
+            [DeploymentsService, HttpTestingController],
+            (service: DeploymentsService, http: HttpTestingController) => {
+                service.v2postDeployments(prepared, 'sepl', undefined, 'model/1 a').subscribe(() => {});
+
+                http.expectOne(environment.processDeploymentUrl + '/v3/deployments?source=sepl&model_id=model%2F1%20a');
+            },
+        ));
+
+        it('should append the encoded model id on a gateway', inject(
+            [DeploymentsService, HttpTestingController],
+            (service: DeploymentsService, http: HttpTestingController) => {
+                service.v2postDeployments(prepared, 'sepl', 'hub-1', 'model/1 a').subscribe(() => {});
+
+                http.expectOne(environment.processFogDeploymentUrl + '/deployments/hub-1?source=sepl&model_id=model%2F1%20a');
+            },
+        ));
+
+        it('should post to a gateway without a model reference unless a model id is given', inject(
+            [DeploymentsService, HttpTestingController],
+            (service: DeploymentsService, http: HttpTestingController) => {
+                service.v2postDeployments(prepared, 'sepl', 'hub-1').subscribe(() => {});
+
+                http.expectOne(environment.processFogDeploymentUrl + '/deployments/hub-1?source=sepl');
+            },
+        ));
+    });
+
+    it('should take the model reference and the owner of a deployment from the engine', inject(
+        [DeploymentsService, HttpTestingController],
+        (service: DeploymentsService, http: HttpTestingController) => {
+            let received: DeploymentsModel[] | undefined;
+            service.listOfNetworks('', 2, 0, 'deploymentTime', 'desc', '').subscribe((resp) => (received = resp));
+
+            http.expectOne((r) => r.url === environment.automationEngineUrl + '/namespaces/processes/deployments').flush({
+                items: [{ id: 'd1', name: 'n', model_id: 'm1', model_version: 1, model_latest_version: 3, managed_by: 'smart-service' }],
+                total: 1,
+                limit: 2,
+                offset: 0,
+            });
+            http.expectOne(environment.processServiceUrl + '/v2/process-definitions/d1/diagram').flush('<svg/>');
+            http.expectOne(environment.processDeploymentUrl + '/dependencies?ids=d1').flush([]);
+            http.verify();
+
+            expect(received?.[0].model_id).toBe('m1');
+            expect(received?.[0].model_version).toBe(1);
+            expect(received?.[0].model_latest_version).toBe(3);
+            expect(received?.[0].managed_by).toBe('smart-service');
         },
     ));
 

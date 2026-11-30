@@ -114,6 +114,10 @@ export class DeploymentsService {
                     diagram: '',
                     disabled: d.disabled === true,
                     network_id: d.network_id || undefined,
+                    model_id: d.model_id,
+                    model_version: d.model_version,
+                    model_latest_version: d.model_latest_version,
+                    managed_by: d.managed_by,
                     online: true,
                     offline_reasons: [],
                     sync: false,
@@ -398,11 +402,18 @@ export class DeploymentsService {
             .pipe(catchError(this.errorHandlerService.handleError(DeploymentsService.name, 'getConfigurables', null)));
     }
 
-    /** with a networkId the deployment runs on that hub */
-    v2postDeployments(deployment: V2DeploymentsPreparedModel, source: string = 'sepl', networkId?: string): Observable<{ status: number; id: string }> {
-        const url = networkId
-            ? environment.processFogDeploymentUrl + '/deployments/' + encodeURIComponent(networkId) + '?source=' + source
-            : environment.processDeploymentUrl + '/v3/deployments?source=' + source;
+    /** with a networkId the deployment runs on that hub, with a modelId it keeps the reference to its process model */
+    v2postDeployments(
+        deployment: V2DeploymentsPreparedModel,
+        source: string = 'sepl',
+        networkId?: string,
+        modelId?: string,
+    ): Observable<{ status: number; id: string }> {
+        const url =
+            (networkId
+                ? environment.processFogDeploymentUrl + '/deployments/' + encodeURIComponent(networkId) + '?source=' + source
+                : environment.processDeploymentUrl + '/v3/deployments?source=' + source) +
+            (modelId ? '&model_id=' + encodeURIComponent(modelId) : '');
         return this.http
             .post<V2DeploymentsPreparedModel>(url, deployment, {
                 observe: 'response',

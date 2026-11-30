@@ -31,6 +31,7 @@ import { DeploymentsMissingDependenciesDialogComponent } from './dialogs/deploym
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { CamundaVariable } from './shared/deployments-definition.model';
 import { DeploymentsStartParameterDialogComponent } from './dialogs/deployments-start-parameter-dialog.component';
+import { DeploymentsModelUpdateDialogComponent, DeploymentsModelUpdateDialogData } from './dialogs/deployments-model-update-dialog.component';
 import { HubModel } from '../../devices/networks/shared/networks.model';
 import { NetworksService } from '../../devices/networks/shared/networks.service';
 import { ProcessNetworkSelectionService } from '../shared/process-network-selection.service';
@@ -381,6 +382,37 @@ export class ProcessDeploymentsComponent implements OnInit, AfterViewInit, OnDes
                 deployment.disabled = resp.disabled;
             }
         });
+    }
+
+    /** A newer version of the process model exists; a deployment of a smart service is re-created by it and is not updated here. */
+    updateAvailable(deployment: DeploymentsModel): boolean {
+        return (
+            !deployment.managed_by &&
+            deployment.model_version !== undefined &&
+            deployment.model_latest_version !== undefined &&
+            deployment.model_latest_version > deployment.model_version
+        );
+    }
+
+    updateDeploymentModel(deployment: DeploymentsModel): void {
+        const dialogConfig = new MatDialogConfig<DeploymentsModelUpdateDialogData>();
+        dialogConfig.autoFocus = true;
+        Object.assign(dialogConfig, dialogSize('s'));
+        dialogConfig.data = {
+            id: deployment.id,
+            name: deployment.name,
+            modelVersion: deployment.model_version ?? 0,
+            modelLatestVersion: deployment.model_latest_version ?? 0,
+        };
+        this.dialog
+            .open(DeploymentsModelUpdateDialogComponent, dialogConfig)
+            .afterClosed()
+            .subscribe((updated: boolean | undefined) => {
+                if (updated) {
+                    snackSuccess(this.snackBar, 'Deployment updated successfully.');
+                    this.reload();
+                }
+            });
     }
 
     showOfflineReasons(reasons: DeploymentsOfflineReasonsModel[]): void {

@@ -531,6 +531,92 @@ describe('ProcessDeploymentsComponent', () => {
         });
     });
 
+    describe('updating to the latest model version', () => {
+        const withModel = (id: string, version: number, latest?: number, managedBy?: string): DeploymentsModel =>
+            ({ ...deployment(id), model_id: 'model-' + id, model_version: version, model_latest_version: latest, managed_by: managedBy }) as DeploymentsModel;
+
+        const hint = (row: HTMLElement) => row.querySelector('.type-chip')?.textContent?.trim();
+        const updateItem = 'Update to the latest model version';
+        let dialogOpen: jasmine.Spy;
+        let dialogResult: boolean | undefined;
+
+        beforeEach(() =>
+            setup((s) => {
+                s.items = [withModel('newer', 1, 2), withModel('current', 2, 2), withModel('no-model', 1, undefined), withModel('managed', 1, 2, 'smart-service')];
+            }),
+        );
+
+        beforeEach(() => {
+            dialogResult = true;
+            dialogOpen = jasmine.createSpy('open').and.callFake(() => ({ afterClosed: () => of(dialogResult) }));
+            (TestBed.inject(MatDialog) as unknown as { open: jasmine.Spy }).open = dialogOpen;
+        });
+
+        it('shows the hint only when a newer model version exists and no smart service manages the deployment', () => {
+            render();
+
+            expect(rows().map(hint)).toEqual(['Update available', undefined, undefined, undefined]);
+        });
+
+        it('offers the menu action for a deployment with a newer model version, before delete', async () => {
+            render();
+
+            const labels = await menuLabels(0);
+            expect(labels).toContain(updateItem);
+            expect(labels.indexOf(updateItem)).toBe(labels.indexOf('Delete') - 1);
+        });
+
+        it('offers no menu action for a deployment on the latest version', async () => {
+            render();
+
+            expect(await menuLabels(1)).not.toContain(updateItem);
+        });
+
+        it('offers no menu action for a deployment without a latest version', async () => {
+            render();
+
+            expect(await menuLabels(2)).not.toContain(updateItem);
+        });
+
+        it('offers no menu action for a deployment of a smart service', async () => {
+            render();
+
+            expect(await menuLabels(3)).not.toContain(updateItem);
+        });
+
+        it('keeps the action with the other write actions behind the right of the user', async () => {
+            service.deleteRight = false;
+            render();
+
+            expect(hint(rows()[0])).toBe('Update available');
+            expect(await menuLabels(0)).not.toContain(updateItem);
+        });
+
+        it('opens the dialog with the versions, then reports success and reloads', () => {
+            render();
+            const loads = service.getAllArgs.filter((args) => args[2] === 0).length;
+
+            component.updateDeploymentModel(component.dataSource.data[0]);
+
+            const config = dialogOpen.calls.mostRecent().args[1];
+            expect(config.data).toEqual({ id: 'newer', name: 'name-newer', modelVersion: 1, modelLatestVersion: 2 });
+            expect(config.width).toBe('400px');
+            expect(snackBar.open).toHaveBeenCalledWith('Deployment updated successfully.', undefined, jasmine.anything());
+            expect(service.getAllArgs.filter((args) => args[2] === 0).length).toBe(loads + 1);
+        });
+
+        it('neither reports nor reloads when the dialog was closed without an update', () => {
+            render();
+            dialogResult = false;
+            const loads = service.getAllArgs.filter((args) => args[2] === 0).length;
+
+            component.updateDeploymentModel(component.dataSource.data[0]);
+
+            expect(snackBar.open).not.toHaveBeenCalled();
+            expect(service.getAllArgs.filter((args) => args[2] === 0).length).toBe(loads);
+        });
+    });
+
     describe('view state in the URL', () => {
         beforeEach(() => setup((s) => (s.items = Array.from({ length: 60 }, (_, i) => deployment('d' + i)))));
 

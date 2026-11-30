@@ -18,7 +18,7 @@ import { TestBed } from '@angular/core/testing';
 import { HttpErrorResponse, provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { of } from 'rxjs';
-import { AutomationEngineService, engineErrorMessage } from './automation-engine.service';
+import { AutomationEngineService, engineErrorIssues, engineErrorMessage } from './automation-engine.service';
 import { ErrorHandlerService } from './error-handler.service';
 import { environment } from '../../../environments/environment';
 import { EngineDeployment, EngineSchedule } from '../model/automation-engine.model';
@@ -99,6 +99,29 @@ describe('AutomationEngineService', () => {
         expect(req.request.body).toEqual({ deployment_id: 'dep-1', cron: '0/30 * * * * *', created_by: 'widget-1' });
         req.flush({ id: 's-1', namespace: 'processes', deployment_id: 'dep-1', cron: '0/30 * * * * *' });
         expect(created!.id).toBe('s-1');
+    });
+
+    it('posts the update strategy to the model-update of a deployment and answers the deployment', () => {
+        let updated: EngineDeployment | undefined;
+        service.updateDeploymentModel('d/1', 'drain').subscribe((d) => (updated = d));
+        const req = http.expectOne(base() + '/deployments/d%2F1/model-update');
+        expect(req.request.method).toBe('POST');
+        expect(req.request.body).toEqual({ update_strategy: 'drain' });
+        req.flush({ id: 'd/1', namespace: 'processes', name: 'd', model_version: 3 });
+        expect(updated?.model_version).toBe(3);
+    });
+
+    it('does not catch a failed model-update and keeps the issues of the answer', () => {
+        let error: unknown;
+        service.updateDeploymentModel('d1', 'restart').subscribe({ error: (e: unknown) => (error = e) });
+        http.expectOne(base() + '/deployments/d1/model-update').flush(
+            { kind: 'validation', message: 'invalid', issues: [{ element_id: 'Task_1', message: 'no device selected' }] },
+            { status: 422, statusText: 'Unprocessable Entity' },
+        );
+        expect(reported).toEqual([]);
+        expect(engineErrorMessage(error)).toBe('invalid');
+        expect(engineErrorIssues(error)).toEqual([{ element_id: 'Task_1', message: 'no device selected' }]);
+        expect(engineErrorIssues(new HttpErrorResponse({ status: 500, error: { message: 'x' } }))).toEqual([]);
     });
 
     describe('deletes for clean-ups', () => {

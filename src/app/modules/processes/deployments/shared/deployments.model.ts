@@ -30,6 +30,12 @@ export interface DeploymentsModel {
     disabled?: boolean;
     /** the hub the deployment runs on; undefined is the platform */
     network_id?: string;
+    /** the process model the deployment was made from and its version, as the engine lists them */
+    model_id?: string;
+    model_version?: number;
+    model_latest_version?: number;
+    /** the smart service that manages the deployment; empty for a deployment of its own */
+    managed_by?: string;
 }
 
 export interface DeploymentsOfflineReasonsModel {
