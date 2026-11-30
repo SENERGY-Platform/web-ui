@@ -24,7 +24,7 @@ import { MultiValueEditDialogComponent } from './multi-value-edit-dialog.compone
 import { DashboardService } from '../../../modules/dashboard/shared/dashboard.service';
 import { DeploymentsService } from '../../../modules/processes/deployments/shared/deployments.service';
 import { ExportService } from '../../../modules/exports/shared/export.service';
-import { ExportModel, ExportResponseModel } from '../../../modules/exports/shared/export.model';
+import { ExportModel } from '../../../modules/exports/shared/export.model';
 
 export interface MultiValueDialogSpies {
     dashboard: Spy<DashboardService>;
@@ -52,6 +52,11 @@ export const EXPORTS: ExportModel[] = [
     },
 ] as ExportModel[];
 
+/** The export as the select holds it: the dialog keeps id, name and values only. */
+export function exportMeasurement(index: number): { id: string; name: string; values: ExportModel['Values'] } {
+    return { id: String(EXPORTS[index].ID), name: String(EXPORTS[index].Name), values: EXPORTS[index].Values };
+}
+
 /** Fresh spies and the dialog's test module; call from `beforeEach` so every spec gets its own. */
 export function configureMultiValueDialogTestBed(rights = { name: true, properties: true }): MultiValueDialogSpies {
     const dashboard = createSpyFromClass<DashboardService>(DashboardService);
@@ -60,7 +65,8 @@ export function configureMultiValueDialogTestBed(rights = { name: true, properti
 
     dashboard.updateWidgetName.and.returnValue(of({ message: 'OK' }));
     dashboard.updateWidgetProperty.and.returnValue(of({ message: 'OK' }));
-    exportService.getExports.and.returnValue(of({ instances: EXPORTS } as ExportResponseModel));
+    exportService.getAvailableExportsPage.and.returnValue(of({ items: EXPORTS, received: EXPORTS.length }));
+    exportService.getAvailableExportsByIds.and.callFake((ids: string[]) => of(EXPORTS.filter((e) => ids.includes(String(e.ID)))));
 
     TestBed.configureTestingModule({
         schemas: [NO_ERRORS_SCHEMA],

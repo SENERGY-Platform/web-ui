@@ -21,10 +21,11 @@ import { MatInput } from '@angular/material/input';
 import { MatButton } from '@angular/material/button';
 import { FormsModule } from '@angular/forms';
 import { MtxSelect } from '@ng-matero/extensions/select';
-import { Observable } from 'rxjs';
+import { forkJoin, Observable } from 'rxjs';
+import { map } from 'rxjs/operators';
 import { DialogHeaderComponent } from '../../../../../core/components/dialog-header/dialog-header.component';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../../core/components/paged-select/paged-select.directive';
 import { CloseMtxSelectOnScrollDirective } from '../../../../../core/directives/close-mtx-select-on-scroll.directive';
-import { AuthorizationService } from '../../../../../core/services/authorization.service';
 import { dialogSize } from '../../../../../core/dialog-size';
 import { SmartServiceDesignModel } from '../../../designs/shared/design.model';
 import { SmartServiceReleasesService } from '../../shared/release.service';
@@ -39,6 +40,9 @@ interface Candidate {
     label: string;
 }
 
+const candidateOf = (release: SmartServiceReleaseModel): Candidate =>
+    ({ id: release.id, label: release.description ? release.name + ' - ' + release.description : release.name });
+
 /**
  * Asks for name and description of a new release and, optionally, for the release it updates
  * (update_of, SNRGY-4535): a design built again from a release after its own design was deleted
@@ -50,31 +54,37 @@ interface Candidate {
     templateUrl: './release-design-dialog.component.html',
     changeDetection: ChangeDetectionStrategy.OnPush,
     imports: [DialogHeaderComponent, MatDialogContent, CloseMtxSelectOnScrollDirective, MatFormField, MatLabel, MatHint, MatInput, FormsModule,
-        MtxSelect, MatDialogActions, MatButton],
+        MtxSelect, MatDialogActions, MatButton, PagedSelectDirective],
 })
 export class ReleaseDesignDialogComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<ReleaseDesignDialogComponent, SmartServiceReleaseCreateModel | null>>(MatDialogRef);
     private releaseService = inject(SmartServiceReleasesService);
-    private authorizationService = inject(AuthorizationService);
     private changeDetector = inject(ChangeDetectorRef);
     private design = inject<ReleaseDesignDialogData>(MAT_DIALOG_DATA).design;
 
     name = this.design.name;
     description = this.design.description;
     updateOf: string | null = null;
-    candidates: Candidate[] = [];
     /** the release the design already has; a new release continues it */
     ownRelease: SmartServiceReleaseModel | null = null;
     loading = true;
 
+    /** The user's current releases of other designs, paged by the server. */
+    candidateSource: PagedSelectConfig<Candidate> = {
+        page: (search, limit, offset) => this.releaseService.getReleaseList(limit, offset, search, 'w', true, true, this.design.id)
+            .pipe(map(value => ({items: value.releases.map(candidateOf), total: value.total}))),
+        byIds: ids => forkJoin(ids.map(id => this.releaseService.getRelease(id)))
+            .pipe(map(releases => releases.filter((r): r is SmartServiceReleaseModel => r !== null).map(candidateOf))),
+    };
+
     ngOnInit(): void {
-        this.releaseService.getReleaseList(9999, 0, '', 'w', true).subscribe(({ releases }) => {
-            const userId = this.authorizationService.getUserId();
-            this.ownRelease = releases.find((r) => r.design_id === this.design.id) || null;
-            this.candidates = releases
-                .filter((r) => r.design_id !== this.design.id && r.creator === userId)
-                .map((r) => ({ id: r.id, label: r.description ? r.name + ' - ' + r.description : r.name }))
-                .sort((a, b) => a.label.localeCompare(b.label));
+        this.findOwnRelease();
+    }
+
+    /** The release of this design the user may write to, if there is one: one request, filtered by design id. */
+    private findOwnRelease(): void {
+        this.releaseService.getReleaseList(1, 0, '', 'w', true, undefined, undefined, this.design.id).subscribe(({ releases }) => {
+            this.ownRelease = releases[0] ?? null;
             this.loading = false;
             this.changeDetector.markForCheck();
         });

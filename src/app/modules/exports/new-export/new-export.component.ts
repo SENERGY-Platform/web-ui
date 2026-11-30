@@ -48,7 +48,7 @@ import { ImportInstancesService } from '../../imports/import-instances/shared/im
 import { ImportInstancesModel } from '../../imports/import-instances/shared/import-instances.model';
 import { ImportTypeContentVariableModel, ImportTypeModel } from '../../imports/import-types/shared/import-types.model';
 import { ImportTypesService } from '../../imports/import-types/shared/import-types.service';
-import { map, takeUntil } from 'rxjs/operators';
+import { map, switchMap, takeUntil } from 'rxjs/operators';
 import { AbstractControl, FormArray, FormControl, FormGroup, FormBuilder, ValidationErrors, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import * as _ from 'lodash';
 import { BrokerExportService } from '../shared/broker-export.service';
@@ -64,6 +64,7 @@ import { MatRadioGroup, MatRadioButton } from '@angular/material/radio';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MtxSelect, MtxOption } from '@ng-matero/extensions/select';
 import { MatErrorMessagesDirective } from '../../../core/directives/matError.directive';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../core/components/paged-select/paged-select.directive';
 import { MatSlideToggle } from '@angular/material/slide-toggle';
 import { MatInput } from '@angular/material/input';
 import { MatCheckbox } from '@angular/material/checkbox';
@@ -86,7 +87,7 @@ type ExportValueGroup = FormGroup<{
     templateUrl: './new-export.component.html',
     styleUrls: ['./new-export.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatIconButton, MatTooltip, MatIcon, FormsModule, ReactiveFormsModule, MatRadioGroup, MatRadioButton, MatFormField, MatLabel, MtxSelect, MtxOption, MatError, MatErrorMessagesDirective, MatSlideToggle, MatInput, MatCheckbox, MatPaginator, MatButton, SpinnerComponent, KeyValuePipe, PageHeaderComponent, FormSectionComponent, SaveBarComponent]
+    imports: [MatIconButton, MatTooltip, MatIcon, FormsModule, ReactiveFormsModule, MatRadioGroup, MatRadioButton, MatFormField, MatLabel, MtxSelect, MtxOption, PagedSelectDirective, MatError, MatErrorMessagesDirective, MatSlideToggle, MatInput, MatCheckbox, MatPaginator, MatButton, SpinnerComponent, KeyValuePipe, PageHeaderComponent, FormSectionComponent, SaveBarComponent]
 })
 export class NewExportComponent implements OnInit {
     private route = inject(ActivatedRoute);
@@ -155,12 +156,21 @@ export class NewExportComponent implements OnInit {
     export = {} as ExportModel;
     deviceType = {} as DeviceTypeModel;
     operator = {} as PipelineOperatorModel;
-    devices: DeviceInstanceModel[] = [];
+    /** The device and import selects load their options page by page; the stored source of an export comes by id. */
+    devicesSource: PagedSelectConfig<DeviceInstanceModel> = {
+        page: (search, limit, offset) => this.deviceInstanceService
+            .getDeviceInstances({limit, offset, searchText: search})
+            .pipe(map(res => ({items: res.result, total: res.total}))),
+    };
+    importsSource: PagedSelectConfig<ImportInstancesModel> = {
+        page: (search, limit, offset) => this.importInstancesService
+            .listImportInstances(search, limit, offset, 'name.asc')
+            .pipe(map(items => ({items}))),
+    };
     pipelines: PipelineModel[] = [];
     paths = new Map<string, string | undefined>();
     image: SafeHtml = '';
     showImage = false;
-    imports: ImportInstancesModel[] = [];
     importTypes: Map<string, ImportTypeModel> = new Map();
 
     timeSuggest = '';
@@ -197,18 +207,14 @@ export class NewExportComponent implements OnInit {
             );
             this.exportForm.controls['targetSelector'].disable({onlySelf: true, emitEvent: false});
         }
-        const array: Observable<DeviceInstanceModel[] | PipelineModel[] | ImportInstancesModel[] | ExportDatabaseModel[]>[] = [];
+        const array: Observable<PipelineModel[] | ExportDatabaseModel[]>[] = [];
 
-        array.push(this.deviceInstanceService.getDeviceInstances({limit: 9999, offset: 0}).pipe(map(res => res.result)));
         array.push(this.pipelineRegistryService.getPipelines());
-        array.push(this.importInstancesService.listImportInstances('', 9999, 0, 'name.asc'));
         array.push(this.exportService.getExportDatabases());
 
         forkJoin(array).subscribe((response) => {
-            this.devices = response[0] as DeviceInstanceModel[];
-            this.pipelines = response[1] as PipelineModel[];
-            this.imports = response[2] as ImportInstancesModel[];
-            this.exportDatabases = response[3] as ExportDatabaseModel[];
+            this.pipelines = response[0] as PipelineModel[];
+            this.exportDatabases = response[1] as ExportDatabaseModel[];
             this.exportForm.patchValue({exportDatabaseId: environment.exportDatabaseIdInternalTimescaleDb});
             setTimeout(() => {
                 if (this.id !== null) {
@@ -230,7 +236,10 @@ export class NewExportComponent implements OnInit {
         const obs = (
             id.startsWith(BrokerExportService.ID_PREFIX) ? this.brokerExportService : this.exportService
         ).getExport(id);
-        obs.pipe(takeUntil(this.detach$)).subscribe((exp: ExportModel | null) => {
+        obs.pipe(
+            switchMap((exp: ExportModel | null) => this.storedSource(exp).pipe(map(source => ({exp, source})))),
+            takeUntil(this.detach$),
+        ).subscribe(({exp, source}) => {
             if (exp !== null) {
                 if (reload) {
                     this.resetLoadedState();
@@ -256,29 +265,28 @@ export class NewExportComponent implements OnInit {
                 if (exp.FilterType === 'deviceId') {
                     this.exportForm.patchValue({selector: 'device'});
                     this.disableUnusedSources('device');
-                    this.reportMissingSource('Device', exp.Filter, this.devices.some((device) => device.id === exp.Filter));
+                    const device = source.device;
+                    this.reportMissingSource('Device', exp.Filter, device !== undefined);
                     setTimeout(() => {
-                        this.devices.forEach((device) => {
-                            if (device.id === exp.Filter) {
-                                this.exportForm.patchValue({device});
-                                this.deviceTypeService
-                                    .getDeviceType(device.device_type_id)
-                                    .subscribe((resp: DeviceTypeModel | null) => {
-                                        if (resp !== null) {
-                                            this.deviceType = resp;
-                                            this.deviceType.services.forEach((service) => {
-                                                if (service.id === exp.Topic!.replace(/_/g, ':')) {
-                                                    this.exportForm.patchValue({service});
-                                                    service.outputs.forEach((out: DeviceTypeContentModel) => {
-                                                        const pathString = 'value';
-                                                        this.traverseDataStructure(pathString, out.content_variable);
-                                                    });
-                                                }
-                                            });
-                                        }
-                                    });
-                            }
-                        });
+                        if (device !== undefined) {
+                            this.exportForm.patchValue({device});
+                            this.deviceTypeService
+                                .getDeviceType(device.device_type_id)
+                                .subscribe((resp: DeviceTypeModel | null) => {
+                                    if (resp !== null) {
+                                        this.deviceType = resp;
+                                        this.deviceType.services.forEach((service) => {
+                                            if (service.id === exp.Topic!.replace(/_/g, ':')) {
+                                                this.exportForm.patchValue({service});
+                                                service.outputs.forEach((out: DeviceTypeContentModel) => {
+                                                    const pathString = 'value';
+                                                    this.traverseDataStructure(pathString, out.content_variable);
+                                                });
+                                            }
+                                        });
+                                    }
+                                });
+                        }
                     });
                 } else if (exp.FilterType === 'operatorId') {
                     this.exportForm.patchValue({selector: 'pipe'});
@@ -331,7 +339,7 @@ export class NewExportComponent implements OnInit {
                 } else if (exp.FilterType === 'import_id') {
                     this.exportForm.patchValue({selector: 'import'});
                     this.disableUnusedSources('import');
-                    const found = this.imports.find((i) => i.id === exp.Filter);
+                    const found = source.importInstance;
                     this.reportMissingSource('Import', exp.Filter, found !== undefined);
                     this.exportForm.patchValue({import: found || ({} as ImportInstancesModel)});
                     this.getImportType(exp.ServiceName).subscribe((type) => {
@@ -344,6 +352,19 @@ export class NewExportComponent implements OnInit {
             this.ready = true;
             this.changesTimer = setTimeout(() => this.onChanges(), 100); // delay for async init
         });
+    }
+
+    /** The device or import an export is stored with, looked up by id: the selects list only a page of each. */
+    private storedSource(exp: ExportModel | null): Observable<{device?: DeviceInstanceModel; importInstance?: ImportInstancesModel}> {
+        if (exp?.FilterType === 'deviceId') {
+            return this.deviceInstanceService.getDeviceListByIds([exp.Filter])
+                .pipe(map(devices => ({device: devices.find(d => d.id === exp.Filter)})));
+        }
+        if (exp?.FilterType === 'import_id') {
+            return this.importInstancesService.listImportInstances('', undefined, undefined, 'name.asc', false, [exp.Filter])
+                .pipe(map(imports => ({importInstance: imports.find(i => i.id === exp.Filter)})));
+        }
+        return of({});
     }
 
     onSubmit() {

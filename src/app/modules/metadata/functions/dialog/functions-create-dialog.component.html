@@ -44,7 +44,7 @@
         </mat-form-field>
         <mat-form-field class="full-width" appearance="outline" color="accent">
             <mat-label>Concept</mat-label>
-            <mtx-select formControlName="concept_id" [items]="concepts" bindLabel="name" bindValue="id"
+            <mtx-select formControlName="concept_id" [senergyPagedSelect]="conceptSource" bindLabel="name" bindValue="id"
                 appendTo=".ng-select-anchor">
             </mtx-select>
             <mat-error senergyError label="Concept"></mat-error>

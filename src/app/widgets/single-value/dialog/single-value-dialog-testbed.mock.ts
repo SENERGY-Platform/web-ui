@@ -24,7 +24,7 @@ import { SingleValueEditDialogComponent } from './single-value-edit-dialog.compo
 import { DashboardService } from '../../../modules/dashboard/shared/dashboard.service';
 import { DeploymentsService } from '../../../modules/processes/deployments/shared/deployments.service';
 import { ExportService } from '../../../modules/exports/shared/export.service';
-import { ExportModel, ExportResponseModel } from '../../../modules/exports/shared/export.model';
+import { ExportModel } from '../../../modules/exports/shared/export.model';
 import { DeviceTypeService } from '../../../modules/metadata/device-types-overview/shared/device-type.service';
 import { DeviceTypeModel } from '../../../modules/metadata/device-types-overview/shared/device-type.model';
 import { DeviceInstancesService } from '../../../modules/devices/device-instances/shared/device-instances.service';
@@ -107,7 +107,8 @@ export function configureSingleValueDialogTestBed(rights = { name: true, propert
 
     dashboard.updateWidgetName.and.returnValue(of({ message: 'OK' }));
     dashboard.updateWidgetProperty.and.returnValue(of({ message: 'OK' }));
-    exportService.getExports.and.returnValue(of({ instances: EXPORTS } as ExportResponseModel));
+    exportService.getAvailableExportsPage.and.returnValue(of({ items: EXPORTS, received: EXPORTS.length }));
+    exportService.getAvailableExportsByIds.and.callFake((ids: string[]) => of(EXPORTS.filter((e) => ids.includes(String(e.ID)))));
     devices.getDeviceInstances.and.returnValue(of({ result: DEVICES, total: DEVICES.length }));
     deviceTypes.getDeviceType.and.returnValue(of(DEVICE_TYPE));
     deviceTypes.getValuePaths.and.callFake((variable) => ['value.' + variable.name, 'value.' + variable.name + '.unit']);

@@ -69,13 +69,15 @@ import { EmptyStateComponent } from '../../../core/components/empty-state/empty-
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { snackError } from '../../../core/services/snack-bar-messages';
 import { GeneratedResourceJanitor } from '../../shared/generated-resource-janitor';
+import { PagedSelectDirective } from '../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../core/components/paged-select/paged-select-source';
 
 @Component({
     templateUrl: './air-quality-edit-dialog.component.html',
     styleUrls: ['../../shared/dialog-list-detail.css', './air-quality-edit-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
     providers: [AirQualityProvisioningService],
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, WidgetSpinnerComponent, MatStepper, MatStep, MatFormField, MatLabel, MatInput, FormsModule, MatError, MatErrorMessagesDirective, MatButton, MatStepperNext, MatIconButton, MatIcon, MatAutocompleteTrigger, ReactiveFormsModule, MatAutocomplete, MatOption, MatHint, MatTooltip, MatStepperPrevious, MtxSelect, MtxOption, MatSlideToggle, MatSuffix, MatList, MatListItem, MatDialogActions, AsyncPipe, DecimalPipe, NgTemplateOutlet, TreeDetailLayoutComponent, FormSectionComponent, EmptyStateComponent]
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, WidgetSpinnerComponent, MatStepper, MatStep, MatFormField, MatLabel, MatInput, FormsModule, MatError, MatErrorMessagesDirective, MatButton, MatStepperNext, MatIconButton, MatIcon, MatAutocompleteTrigger, ReactiveFormsModule, MatAutocomplete, MatOption, MatHint, MatTooltip, MatStepperPrevious, MtxSelect, MtxOption, MatSlideToggle, MatSuffix, MatList, MatListItem, MatDialogActions, AsyncPipe, DecimalPipe, NgTemplateOutlet, TreeDetailLayoutComponent, FormSectionComponent, EmptyStateComponent]
 })
 export class AirQualityEditDialogComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<AirQualityEditDialogComponent>>(MatDialogRef);
@@ -119,6 +121,16 @@ export class AirQualityEditDialogComponent implements OnInit {
     userHasUpdateNameAuthorization = false;
     userHasUpdatePropertiesAuthorization = false;
     exports: ExportModel[] = [];
+    /** Devices the selects have shown or resolved, by id. The service lookups of a device's services and values read this. */
+    private devicesById = new Map<string, DeviceInstanceModel>();
+    deviceSource: PagedSelectConfig<DeviceInstanceModel> = {
+        page: (search, limit, offset) =>
+            this.deviceInstancesService.getDeviceInstances({ limit, offset, searchText: search }).pipe(
+                map((resp) => ({ items: this.rememberDevices(resp.result), total: resp.total })),
+            ),
+        byIds: (ids) => this.deviceInstancesService.getDeviceListByIds(ids).pipe(map((devices) => this.rememberDevices(devices))),
+        idOf: (device) => device.id,
+    };
     dashboardId: string;
     widgetId: string;
     widget: WidgetModel = {} as WidgetModel;
@@ -151,7 +163,6 @@ export class AirQualityEditDialogComponent implements OnInit {
     searchFormControl = new FormControl();
     importInstances: ImportInstancesModel[] = [];
     ready = false;
-    devices: DeviceInstanceModel[] = [];
     deviceTypes: Map<string, DeviceTypeModel> = new Map();
     private scrollStepIndex?: number;
     private selectedEntry?: MeasurementModel;
@@ -196,14 +207,6 @@ export class AirQualityEditDialogComponent implements OnInit {
             this.ubaService.getUBAStations().pipe(
                 map((resp) => {
                     this.ubaStations = resp;
-                }),
-            ),
-        );
-
-        obs.push(
-            this.deviceInstancesService.getDeviceInstances({limit: 9999, offset: 0}).pipe(
-                map((resp) => {
-                    this.devices = resp.result;
                 }),
             ),
         );
@@ -445,7 +448,7 @@ export class AirQualityEditDialogComponent implements OnInit {
         if (deviceId === null || deviceId === undefined) {
             return of([]);
         }
-        const device = this.devices.find(x => x.id === deviceId);
+        const device = this.devicesById.get(deviceId);
         if (device === undefined) {
             return of([]);
         }
@@ -471,7 +474,7 @@ export class AirQualityEditDialogComponent implements OnInit {
         if (deviceId === null || deviceId === undefined) {
             return [];
         }
-        const device = this.devices?.find(x => x.id === deviceId);
+        const device = this.devicesById.get(deviceId);
         if (device === undefined) {
             return [];
         }
@@ -482,6 +485,11 @@ export class AirQualityEditDialogComponent implements OnInit {
         const res: string[] = [];
         service.outputs.forEach(output => res.push(...this.deviceTypeService.getValuePaths(output.content_variable)));
         return res;
+    }
+
+    private rememberDevices(devices: DeviceInstanceModel[]): DeviceInstanceModel[] {
+        devices.forEach((device) => this.devicesById.set(device.id, device));
+        return devices;
     }
 
     outsideExportChanged(option: MeasurementModel) {

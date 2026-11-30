@@ -271,9 +271,15 @@
                             <td>
                               <mat-form-field appearance="outline" class="full-width" color="accent">
                                 <mat-label>Handler</mat-label>
-                                <mtx-select required formControlName="flow_id" [items]="handlerList"
-                                  bindValue="_id" bindLabel="name" appendTo=".ng-select-anchor">
-                                </mtx-select>
+                                @if (usesFlows) {
+                                  <mtx-select required formControlName="flow_id" [senergyPagedSelect]="flowsSource"
+                                    bindValue="_id" bindLabel="name" appendTo=".ng-select-anchor">
+                                  </mtx-select>
+                                } @else {
+                                  <mtx-select required formControlName="flow_id" [items]="operatorImageList"
+                                    bindValue="_id" bindLabel="name" appendTo=".ng-select-anchor">
+                                  </mtx-select>
+                                }
                                 <mat-error senergyError label="Handler"></mat-error>
                               </mat-form-field>
                             </td>

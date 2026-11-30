@@ -15,6 +15,7 @@
  */
 
 import { Observable } from 'rxjs';
+import { PagedSelectConfig } from '../../paged-select/paged-select-source';
 
 export type FilterDialogFieldType = 'select' | 'multiselect' | 'checkbox';
 
@@ -31,6 +32,8 @@ export interface FilterDialogFieldModel {
     items?: any[];
     /** options are loaded when the dialog opens, a spinner is shown until all fields are loaded */
     items$?: Observable<any[]>;
+    /** options loaded page by page from the server, the select searches on the server; used instead of items */
+    source?: PagedSelectConfig<any>;
     /** property of an option holding its label, not needed for plain string options */
     bindLabel?: string;
     /** property of an option holding its value, not needed for plain string options */

@@ -224,8 +224,8 @@
               <mat-form-field class="full-width">
                 <mat-label>Device Group</mat-label>
                 <mtx-select required formControlName="deviceGroupId" [hideSelected]="false" closeOnSelect
-                  virtualScroll="true" placeholder="Type to search" bindLabel="name" bindValue="id" [items]="deviceGroups"
-                  (scroll)="onSelectScroll($event)" (search)="onSelectSearch($event)" appendTo=".ng-select-anchor">
+                  virtualScroll="true" placeholder="Type to search" bindLabel="name" bindValue="id" [senergyPagedSelect]="deviceGroupSource"
+                  appendTo=".ng-select-anchor">
                 </mtx-select>
               </mat-form-field>
               <mat-form-field class="full-width">

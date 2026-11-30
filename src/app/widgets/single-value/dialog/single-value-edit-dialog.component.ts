@@ -20,7 +20,7 @@ import { FormControl, FormGroup, FormBuilder, Validators, FormsModule, ReactiveF
 import { WidgetModel } from '../../../modules/dashboard/shared/dashboard-widget.model';
 import { ChartsExportMeasurementModel } from '../../charts/export/shared/charts-export-properties.model';
 import { DeploymentsService } from '../../../modules/processes/deployments/shared/deployments.service';
-import { ExportModel, ExportResponseModel, ExportValueModel } from '../../../modules/exports/shared/export.model';
+import { ExportModel, ExportValueModel } from '../../../modules/exports/shared/export.model';
 import { DashboardService } from '../../../modules/dashboard/shared/dashboard.service';
 import { saveWidgetEdits } from '../../../modules/dashboard/shared/save-widget-edits';
 import { ExportService } from '../../../modules/exports/shared/export.service';
@@ -39,6 +39,8 @@ import { ConceptsService } from 'src/app/modules/metadata/concepts/shared/concep
 import { SingleValueAggregations, SingleValuePropertiesModel, ValueHighlightConfig } from '../shared/single-value.model';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectDirective } from '../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../core/components/paged-select/paged-select-source';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { MatErrorMessagesDirective } from '../../../core/directives/matError.directive';
@@ -91,11 +93,16 @@ type SingleValueForm = FormGroup<{
 const DEFAULT_FONT_SIZE = 128;
 const DEFAULT_AGGREGATION = SingleValueAggregations.Latest;
 
+/** The export as the single value form holds it. */
+function toExportMeasurement(exportModel: ExportModel): ChartsExportMeasurementModel {
+    return { id: exportModel.ID as string, name: exportModel.Name as string, values: exportModel.Values, exportDatabaseId: exportModel.ExportDatabaseID };
+}
+
 @Component({
     templateUrl: './single-value-edit-dialog.component.html',
     styleUrls: ['./single-value-edit-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MatRadioGroup, MatRadioButton, MatProgressSpinner, MtxSelect, MtxOption, MatCheckbox, ThresholdComponent, MatDialogActions, MatButton, FormSectionComponent]
+    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MatRadioGroup, MatRadioButton, MatProgressSpinner, MtxSelect, MtxOption, MatCheckbox, ThresholdComponent, MatDialogActions, MatButton, FormSectionComponent]
 })
 export class SingleValueEditDialogComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<SingleValueEditDialogComponent>>(MatDialogRef);
@@ -111,7 +118,36 @@ export class SingleValueEditDialogComponent implements OnInit {
 
     formIsReady = false;
     dataSourceFieldsReady = true;
-    exports: ChartsExportMeasurementModel[] = [];
+    /** Whether the user has any export, device or device group: the select of each source type and its empty-state text depend on it. */
+    hasExports = false;
+    hasDevices = false;
+    hasDeviceGroups = false;
+    exportSource: PagedSelectConfig<ChartsExportMeasurementModel> = {
+        page: (search, limit, offset) =>
+            this.exportService.getAvailableExportsPage(search, limit, offset).pipe(
+                map((page) => ({ items: page.items.map(toExportMeasurement), received: page.received }))),
+        idOf: (exportMeasurement) => exportMeasurement.id,
+    };
+    deviceSource: PagedSelectConfig<DeviceInstanceModel> = {
+        page: (search, limit, offset) =>
+            this.deviceInstancesService.getDeviceInstances({ limit, offset, searchText: search }).pipe(
+                map((resp) => ({ items: resp.result, total: resp.total })),
+            ),
+        idOf: (device) => device.id,
+    };
+    /** Device groups the select has shown or resolved, by id. getCriteria reads the selected one. */
+    private deviceGroupsById = new Map<string, DeviceGroupModel>();
+    deviceGroupSource: PagedSelectConfig<DeviceGroupModel> = {
+        page: (search, limit, offset) =>
+            this.deviceGroupsService.getDeviceGroups(search, limit, offset, 'name', 'asc', true).pipe(
+                map((resp) => ({ items: this.rememberDeviceGroups(resp.result), total: resp.total })),
+            ),
+        byIds: (ids) =>
+            this.deviceGroupsService.getDeviceGroupListByIds(ids, true).pipe(
+                mergeMap((groups) => this.loadCriteriaMetadata(this.rememberDeviceGroups(groups)).pipe(map(() => groups))),
+            ),
+        idOf: (group) => group.id,
+    };
     dashboardId: string;
     widgetId: string;
     widget: WidgetModel = {} as WidgetModel;
@@ -138,8 +174,6 @@ export class SingleValueEditDialogComponent implements OnInit {
     ];
     aggregations = Object.values(SingleValueAggregations);
 
-    devices: DeviceInstanceModel[] = [];
-    deviceGroups: DeviceGroupModel[] = [];
     services: DeviceTypeServiceModel[] = [];
     paths: { Name: string }[] = [];
     aspects: DeviceTypeAspectModel[] = [];
@@ -223,7 +257,7 @@ export class SingleValueEditDialogComponent implements OnInit {
         this.dataSourceSelectionReady = false;
         let obs: Observable<any> = of();
         if(sourceType === 'export') {
-            obs = this.initDeployments();
+            obs = this.initExports();
         } else if(sourceType === 'device') {
             obs = this.initDevices();
         } else if(sourceType === 'deviceGroup') {
@@ -310,8 +344,13 @@ export class SingleValueEditDialogComponent implements OnInit {
     }
 
     listenForDeviceGroupSelectionChange() {
-        this.form.get('deviceGroupId')?.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(_ => {
+        this.form.get('deviceGroupId')?.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(id => {
             this.form.get('vAxisLabel')?.patchValue('');
+            // a group picked from the page is already known; a stored one loads its metadata when byIds resolves it
+            const group = id ? this.deviceGroupsById.get(id) : undefined;
+            if (group) {
+                this.loadCriteriaMetadata([group]).subscribe();
+            }
         });
     }
 
@@ -439,50 +478,51 @@ export class SingleValueEditDialogComponent implements OnInit {
         return this.loadAndSetConcept(conceptId);
     }
 
-    initDeployments() {
-        this.exports = [];
-        return this.exportService.getExports(true, '', 9999, 0, 'name', 'asc', undefined, undefined).pipe(
-            map((exports: ExportResponseModel | null) => {
-                if (exports !== null) {
-                    exports.instances?.forEach((exportModel: ExportModel) => {
-                        if (exportModel.ID !== undefined && exportModel.Name !== undefined) {
-                            this.exports.push({
-                                id: exportModel.ID,
-                                name: exportModel.Name,
-                                values: exportModel.Values,
-                                exportDatabaseId: exportModel.ExportDatabaseID
-                            });
-                        }
-                    });
-                }
-            }));
+    /** Probe for the empty-state text: the select itself pages through the exports. */
+    initExports() {
+        return this.exportService.getAvailableExportsPage('', 1, 0).pipe(
+            map((page) => (this.hasExports = page.items.length > 0)));
     }
 
     initDevices() {
-        return this.deviceInstancesService.getDeviceInstances({limit: 10000, offset: 0}).pipe(
-            map((devices => this.devices = devices.result)));
+        return this.deviceInstancesService.getDeviceInstances({limit: 1, offset: 0}).pipe(
+            map((devices) => (this.hasDevices = devices.result.length > 0)));
     }
 
     initDeviceGroups() {
-        return this.deviceGroupsService.getDeviceGroups('', 10000, 0, 'name', 'asc', true).pipe(mergeMap(deviceGroups => {
-            this.deviceGroups = deviceGroups.result;
-            const ascpectIds: Map<string, null> = new Map();
-            const functionIds: Map<string, null> = new Map();
-            const deviceClassids: Map<string, null> = new Map();
-            const obs: Observable<any>[] = [];
-            this.deviceGroups.forEach(dg => {
-                dg.criteria?.forEach(c => {
-                    criteriaAspectIds(c).forEach(id => ascpectIds.set(id, null));
-                    functionIds.set(c.function_id, null);
-                    deviceClassids.set(c.device_class_id, null);
-                    c.interaction = '';
-                });
+        return this.deviceGroupsService.getDeviceGroups('', 1, 0, 'name', 'asc', true).pipe(
+            map((deviceGroups) => (this.hasDeviceGroups = deviceGroups.result.length > 0)));
+    }
+
+    private rememberDeviceGroups(groups: DeviceGroupModel[]): DeviceGroupModel[] {
+        groups.forEach((group) => this.deviceGroupsById.set(group.id, group));
+        return groups;
+    }
+
+    /** Loads the aspects, functions and device classes that the criteria of these groups refer to. */
+    private loadCriteriaMetadata(groups: DeviceGroupModel[]): Observable<unknown> {
+        const ascpectIds: Map<string, null> = new Map();
+        const functionIds: Map<string, null> = new Map();
+        const deviceClassids: Map<string, null> = new Map();
+        const obs: Observable<any>[] = [];
+        groups.forEach(dg => {
+            dg.criteria?.forEach(c => {
+                criteriaAspectIds(c).forEach(id => ascpectIds.set(id, null));
+                functionIds.set(c.function_id, null);
+                deviceClassids.set(c.device_class_id, null);
+                c.interaction = '';
             });
-            obs.push(this.deviceGroupsService.getAspectListByIds(Array.from(ascpectIds.keys())).pipe(map(aspects => this.aspects = aspects)));
-            obs.push(this.deviceGroupsService.getFunctionListByIds(Array.from(functionIds.keys())).pipe(map(functions => this.functions = functions)));
-            obs.push(this.deviceGroupsService.getDeviceClassListByIds(Array.from(deviceClassids.keys())).pipe(map(deviceClasses => this.deviceClasses = deviceClasses)));
-            return forkJoin(obs);
-        }));
+        });
+        obs.push(this.deviceGroupsService.getAspectListByIds(Array.from(ascpectIds.keys())).pipe(map(aspects => this.aspects = this.mergeById(this.aspects, aspects))));
+        obs.push(this.deviceGroupsService.getFunctionListByIds(Array.from(functionIds.keys())).pipe(map(functions => this.functions = this.mergeById(this.functions, functions))));
+        obs.push(this.deviceGroupsService.getDeviceClassListByIds(Array.from(deviceClassids.keys())).pipe(map(deviceClasses => this.deviceClasses = this.mergeById(this.deviceClasses, deviceClasses))));
+        return forkJoin(obs);
+    }
+
+    /** Keeps the items loaded so far, so a concurrent load does not drop the items of another one. */
+    private mergeById<T extends { id: string }>(current: T[], loaded: T[]): T[] {
+        const loadedIds = new Set(loaded.map(item => item.id));
+        return [...current.filter(item => !loadedIds.has(item.id)), ...loaded];
     }
 
     close(): void {
@@ -575,7 +615,7 @@ export class SingleValueEditDialogComponent implements OnInit {
 
     getCriteria(): DeviceGroupCriteriaModel[] {
         const id = this.form.get('deviceGroupId')?.value;
-        const criteria = this.deviceGroups.find(dg => dg.id === id)?.criteria || [];
+        const criteria = (id ? this.deviceGroupsById.get(id)?.criteria : undefined) || [];
         // this picker offers single-aspect choices only; the backend also generates one criterion per
         // single aspect (with ancestors), so no aspect is lost by dropping the combined ones here
         return criteria.filter(c => criteriaAspectIds(c).length <= 1);

@@ -353,4 +353,73 @@ describe('FloorplanEditDialogComponent', () => {
             expect(component.getSelectableControllingCriteria(tab).map(c => c.function_id)).toEqual([setColor]);
         });
     });
+
+    describe('device group select source', () => {
+        const dg = (id: string, interaction = 'event') => ({
+            id, name: id,
+            criteria: [
+                { function_id: 'f1', aspect_id: 'a1', device_class_id: 'dc1', interaction },
+                { function_id: 'f1', aspect_id: 'a1', device_class_id: 'dc1', interaction: 'request' },
+                { function_id: 'f1', aspect_id: 'a1', aspect_ids: ['a1', 'a2'], device_class_id: 'dc1', interaction: '' },
+            ],
+        } as unknown as DeviceGroupModel);
+
+        beforeEach(() => {
+            deviceGroupsSpy.getDeviceGroups.calls.reset();
+            deviceGroupsSpy.getDeviceGroupListByIds.calls.reset();
+            component.deviceGroups = [];
+        });
+
+        it('loads a page sorted by name with the generic duplicates filtered, and returns its total', () => {
+            deviceGroupsSpy.getDeviceGroups.and.returnValue(of({ result: [dg('g1')], total: 5 }));
+            let page: any;
+
+            component.deviceGroupSource.page('kit', 100, 200).subscribe(p => page = p);
+
+            expect(deviceGroupsSpy.getDeviceGroups).toHaveBeenCalledOnceWith('kit', 100, 200, 'name', 'asc', true);
+            expect(page.total).toBe(5);
+            // interaction cleared, the duplicate that creates dropped, the multi-aspect criterion dropped
+            expect(page.items[0].criteria).toEqual([{ function_id: 'f1', aspect_id: 'a1', device_class_id: 'dc1', interaction: '' }]);
+        });
+
+        it('keeps the groups of a page for getDeviceGroup, so a selected group is found', () => {
+            deviceGroupsSpy.getDeviceGroups.and.returnValue(of({ result: [dg('g1')], total: 1 }));
+
+            component.deviceGroupSource.page('', 100, 0).subscribe();
+
+            expect(component.getDeviceGroup('g1')?.id).toBe('g1');
+            expect(component.getDeviceGroup('other')).toBeUndefined();
+        });
+
+        it('lists a group once when it comes on two pages', () => {
+            deviceGroupsSpy.getDeviceGroups.and.returnValue(of({ result: [dg('g1')], total: 1 }));
+
+            component.deviceGroupSource.page('', 100, 0).subscribe();
+            component.deviceGroupSource.page('', 100, 100).subscribe();
+
+            expect(component.deviceGroups.map(g => g.id)).toEqual(['g1']);
+        });
+
+        it('loads only the selected groups it does not know by id, with the same filter as the pages', () => {
+            deviceGroupsSpy.getDeviceGroups.and.returnValue(of({ result: [dg('g1')], total: 1 }));
+            component.deviceGroupSource.page('', 100, 0).subscribe();
+            deviceGroupsSpy.getDeviceGroupListByIds.and.returnValue(of([dg('g2')]));
+            let result: DeviceGroupModel[] = [];
+
+            component.deviceGroupSource.byIds!(['g1', 'g2']).subscribe(r => result = r);
+
+            expect(deviceGroupsSpy.getDeviceGroupListByIds).toHaveBeenCalledOnceWith(['g2'], true);
+            expect(result.map(g => g.id)).toEqual(['g1', 'g2']);
+            expect(component.getDeviceGroup('g2')?.criteria?.length).toBe(1);
+        });
+
+        it('does not request anything when every selected group is known', () => {
+            component.deviceGroups = [dg('g1')];
+            deviceGroupsSpy.getDeviceGroupListByIds.calls.reset();
+
+            component.deviceGroupSource.byIds!(['g1']).subscribe();
+
+            expect(deviceGroupsSpy.getDeviceGroupListByIds).not.toHaveBeenCalled();
+        });
+    });
 });

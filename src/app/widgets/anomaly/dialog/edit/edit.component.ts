@@ -17,14 +17,12 @@
 import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { FormBuilder, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
-import { forkJoin, Observable, map, concatMap } from 'rxjs';
+import { Observable, map, concatMap } from 'rxjs';
 import { DashboardResponseMessageModel } from 'src/app/modules/dashboard/shared/dashboard-response-message.model';
 import { saveWidgetEdits } from 'src/app/modules/dashboard/shared/save-widget-edits';
 import { WidgetModel } from 'src/app/modules/dashboard/shared/dashboard-widget.model';
 import { DashboardService } from 'src/app/modules/dashboard/shared/dashboard.service';
-import { DeviceInstanceModel } from 'src/app/modules/devices/device-instances/shared/device-instances.model';
-import { DeviceInstancesService } from 'src/app/modules/devices/device-instances/shared/device-instances.service';
-import { ExportModel, ExportResponseModel } from 'src/app/modules/exports/shared/export.model';
+import { ExportModel } from 'src/app/modules/exports/shared/export.model';
 import { ExportService } from 'src/app/modules/exports/shared/export.service';
 import { ChartsExportMeasurementModel, ChartsExportVAxesModel } from 'src/app/widgets/charts/export/shared/charts-export-properties.model';
 import { AnomalyWidgetProperties } from '../../shared/anomaly.model';
@@ -40,6 +38,8 @@ import { DataSourceSelectorComponent } from '../../../charts/shared/data-source-
 import { MatCheckbox } from '@angular/material/checkbox';
 import { MatButton } from '@angular/material/button';
 import { DialogHeaderComponent } from '../../../../core/components/dialog-header/dialog-header.component';
+import { PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../../core/components/paged-select/paged-select-source';
 
 const visualizationTypeLine =  {
     id: 'device',
@@ -51,18 +51,22 @@ const visualizationTypeTimeline = {
     name: 'Timeline'
 };
 
+/** The export as the anomaly form holds it. */
+function toExportMeasurement(exportModel: ExportModel): ChartsExportMeasurementModel {
+    return { id: exportModel.ID as string, name: exportModel.Name as string, values: exportModel.Values, exportDatabaseId: exportModel.ExportDatabaseID };
+}
+
 @Component({
     selector: 'app-edit',
     templateUrl: './edit.component.html',
     styleUrls: ['./edit.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, WidgetSpinnerComponent, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, DataSourceSelectorComponent, MtxOption, MatCheckbox, MatDialogActions, MatButton]
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, WidgetSpinnerComponent, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, DataSourceSelectorComponent, MtxOption, MatCheckbox, MatDialogActions, MatButton]
 })
 export class EditComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<EditComponent>>(MatDialogRef);
     private exportService = inject(ExportService);
     private dashboardService = inject(DashboardService);
-    private deviceInstancesService = inject(DeviceInstancesService);
     private formBuilder = inject(FormBuilder);
 
     userHasUpdateNameAuthorization = false;
@@ -90,9 +94,16 @@ export class EditComponent implements OnInit {
     dashboardId: string;
     widgetId: string;
     widget: WidgetModel = {} as WidgetModel;
-    exports: ChartsExportMeasurementModel[] = [];
+    /** Whether the user has any export; the export select and its empty-state hint depend on it. */
+    hasExports = false;
+    exportSource: PagedSelectConfig<ChartsExportMeasurementModel> = {
+        page: (search, limit, offset) =>
+            this.exportService.getAvailableExportsPage(search, limit, offset).pipe(
+                map((page) => ({ items: page.items.map(toExportMeasurement), received: page.received }))),
+        byIds: (ids) => this.exportService.getAvailableExportsByIds(ids).pipe(map((exports) => exports.map(toExportMeasurement))),
+        idOf: (exportMeasurement) => exportMeasurement.id,
+    };
     ready = false;
-    devices: DeviceInstanceModel[] = [];
     errorOccured = false;
     visualizationTypes = [visualizationTypeTimeline, visualizationTypeLine];
 
@@ -123,17 +134,9 @@ export class EditComponent implements OnInit {
         this.dialogRef.close(this.widget);
     }
 
-    loadDevices() {
-        return this.deviceInstancesService.getDeviceInstances({limit: 9999, offset: 0}).pipe(
-            map((devices) => {
-                this.devices = devices.result;
-            })
-        );
-    }
-
     ngOnInit() {
-        const obs = [this.getAvailableExports(), this.loadDevices()];
-        forkJoin(obs).pipe(
+        this.exportService.getAvailableExportsPage('', 1, 0).pipe(
+            map((page) => (this.hasExports = page.items.length > 0)),
             concatMap((_) => this.getWidgetData())
         ).subscribe({
             next: (_) => {
@@ -147,38 +150,40 @@ export class EditComponent implements OnInit {
 
     getWidgetData(): Observable<WidgetModel> {
         return this.dashboardService.getWidget(this.dashboardId, this.widgetId).pipe(
-            map((widget: WidgetModel) => {
+            concatMap((widget: WidgetModel) => {
                 this.widget = widget;
-
-                // const filterDevices: DeviceInstanceModel[] = this.devices.filter(device => this.widget.properties.anomalyDetection?.filterDeviceIds.includes(device.id))
-
-                const exportElement = this.exports.find((availableExport) => this.widget.properties.anomalyDetection?.export === availableExport.id);
-
-                let showDebug = widget.properties.anomalyDetection?.showDebug;
-                if(showDebug == null) {
-                    showDebug = false;
-                }
-
-                let visualizationType = this.visualizationTypes.find((visType => widget.properties.anomalyDetection?.visualizationType === visType.id));
-                if(visualizationType == null) {
-                    visualizationType = visualizationTypeLine;
-                }
-
-                const showFrequencyAnomalies = widget.properties.anomalyDetection?.showFrequencyAnomalies;
-
-                this.form.patchValue({
-                    name: widget.name,
-                    export: exportElement,
-                    showDebug,
-                    deviceValueConfig: widget.properties.anomalyDetection?.deviceValueConfig,
-                    timeRangeConfig: widget.properties.anomalyDetection?.timeRangeConfig,
-                    visualizationType,
-                    showFrequencyAnomalies
-                });
-
-                return widget;
-            })
+                const exportId = widget.properties.anomalyDetection?.export;
+                return this.exportService.getAvailableExportsByIds(exportId ? [exportId] : []).pipe(
+                    map((exports) => this.patchForm(widget, exports[0])),
+                );
+            }),
         );
+    }
+
+    private patchForm(widget: WidgetModel, exportModel: ExportModel | undefined): WidgetModel {
+        let showDebug = widget.properties.anomalyDetection?.showDebug;
+        if(showDebug == null) {
+            showDebug = false;
+        }
+
+        let visualizationType = this.visualizationTypes.find((visType => widget.properties.anomalyDetection?.visualizationType === visType.id));
+        if(visualizationType == null) {
+            visualizationType = visualizationTypeLine;
+        }
+
+        const showFrequencyAnomalies = widget.properties.anomalyDetection?.showFrequencyAnomalies;
+
+        this.form.patchValue({
+            name: widget.name,
+            export: exportModel ? toExportMeasurement(exportModel) : undefined,
+            showDebug,
+            deviceValueConfig: widget.properties.anomalyDetection?.deviceValueConfig,
+            timeRangeConfig: widget.properties.anomalyDetection?.timeRangeConfig,
+            visualizationType,
+            showFrequencyAnomalies
+        });
+
+        return widget;
     }
 
     updateName(): Observable<DashboardResponseMessageModel> {
@@ -215,22 +220,6 @@ export class EditComponent implements OnInit {
         saveWidgetEdits(obs).subscribe(() => {
             this.dialogRef.close(this.widget);
         });
-    }
-
-    getAvailableExports(): Observable<ExportResponseModel | null> {
-        return this.exportService.getExports(true, '', 9999, 0, 'name', 'asc', undefined, undefined).pipe(
-            map((exports: ExportResponseModel | null) => {
-                if (exports !== null) {
-                    exports.instances?.forEach((exportModel: ExportModel) => {
-                        // EnergyPredictionRequirementsService.exportHasRequiredValues(exportModel.Values)
-                        if (exportModel.ID !== undefined && exportModel.Name !== undefined) {
-                            this.exports.push({ id: exportModel.ID, name: exportModel.Name, values: exportModel.Values, exportDatabaseId: exportModel.ExportDatabaseID });
-                        }
-                    });
-                }
-                return exports;
-            })
-        );
     }
 
     displayFn(input?: ChartsExportMeasurementModel): string {

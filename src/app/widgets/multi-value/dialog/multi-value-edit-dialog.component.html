@@ -99,12 +99,8 @@
                     <mat-form-field>
                       <mat-label>Export</mat-label>
                       <mtx-select formControlName="export" required [compareWith]="compareExports"
+                        [senergyPagedSelect]="exportSource" bindLabel="name"
                         placeholder="Choose Export" appendTo=".ng-select-anchor">
-                        @for (option of exports; track option) {
-                          <mtx-option [value]="option">
-                            {{option.name}}
-                          </mtx-option>
-                        }
                       </mtx-select>
                       <mat-error senergyError label="Export"></mat-error>
                     </mat-form-field>

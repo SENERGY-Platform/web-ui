@@ -14,14 +14,15 @@
  * limitations under the License.
  */
 
-import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
+import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogTitle, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
 import { FormBuilder, FormGroup, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { ConceptsService } from '../../concepts/shared/concepts.service';
 import { FunctionsPermSearchModel } from '../shared/functions-perm-search.model';
-import { DeviceTypeConceptModel } from '../../device-types-overview/shared/device-type.model';
+import { map } from 'rxjs/operators';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { MatErrorMessagesDirective } from '../../../../core/directives/matError.directive';
@@ -32,16 +33,21 @@ import { MatButton } from '@angular/material/button';
     templateUrl: './functions-edit-dialog.component.html',
     styleUrls: ['./functions-edit-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton]
+    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton, PagedSelectDirective]
 })
-export class FunctionsEditDialogComponent implements OnInit {
+export class FunctionsEditDialogComponent {
     private conceptsService = inject(ConceptsService);
     private dialogRef = inject<MatDialogRef<FunctionsEditDialogComponent>>(MatDialogRef);
     private _formBuilder = inject(FormBuilder);
 
     functionFormGroup!: FormGroup;
 
-    concepts: DeviceTypeConceptModel[] = [];
+    conceptSource: PagedSelectConfig<{ id: string; name: string }> = {
+        page: (search, limit, offset) => this.conceptsService.getConcepts(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        byIds: ids => this.conceptsService.getConceptsWithCharacteristics({ids, limit: ids.length})
+            .pipe(map(value => value.result.map(concept => ({id: concept.id, name: concept.name})))),
+    };
 
     disabled: boolean;
 
@@ -53,12 +59,6 @@ export class FunctionsEditDialogComponent implements OnInit {
 
         this.disabled = !!data.disabled;
         this.initFunctionFormGroup(data.function);
-    }
-
-    ngOnInit(): void {
-        this.conceptsService.getConcepts('', 9999, 0, 'name', 'asc').subscribe(concepts => {
-            this.concepts = concepts.result;
-        });
     }
 
     close(): void {

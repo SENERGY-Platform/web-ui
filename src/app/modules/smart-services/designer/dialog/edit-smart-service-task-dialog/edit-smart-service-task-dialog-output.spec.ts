@@ -28,6 +28,7 @@ import { ImportTypesService } from '../../../../imports/import-types/shared/impo
 import { FunctionsService } from '../../../../metadata/functions/shared/functions.service';
 import { DeviceTypeService } from '../../../../metadata/device-types-overview/shared/device-type.service';
 import { DeviceClassesService } from '../../../../metadata/device-classes/shared/device-classes.service';
+import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
 import { SmartServiceTaskDescription, SmartServiceTaskInputDescription } from '../../shared/designer.model';
 import { ParseModel } from '../../../../data/flow-repo/shared/parse.model';
 import { BpmnElement } from '../../../../processes/designer/shared/designer.model';
@@ -90,6 +91,7 @@ describe('EditSmartServiceTaskDialogComponent saved output', () => {
                 { provide: FunctionsService, useValue: functionsService },
                 { provide: DeviceTypeService, useValue: deviceTypeService },
                 { provide: DeviceClassesService, useValue: deviceClassesService },
+                { provide: DeviceGroupsService, useValue: { getDeviceClassListByIds: () => of([]) } },
             ],
         });
         TestBed.overrideTemplate(EditSmartServiceTaskDialogComponent, '');

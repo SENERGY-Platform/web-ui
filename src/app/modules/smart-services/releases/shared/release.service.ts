@@ -61,13 +61,22 @@ export class SmartServiceReleasesService {
             );
     }
 
-    getReleaseList(limit: number, offset: number, search: string, rights: string, latest: boolean): Observable<{ releases: SmartServiceReleaseModel[], total: number }> {
+    getReleaseList(limit: number, offset: number, search: string, rights: string, latest: boolean, own?: boolean, excludeDesignId?: string, designId?: string): Observable<{ releases: SmartServiceReleaseModel[], total: number }> {
         const params = ['limit=' + limit, 'offset=' + offset, 'rights='+rights];
         if (search !== '') {
             params.push('search=' + encodeURIComponent(search));
         }
         if(latest) {
             params.push('latest=true');
+        }
+        if (own) {
+            params.push('own=true');
+        }
+        if (excludeDesignId) {
+            params.push('exclude-design-id=' + encodeURIComponent(excludeDesignId));
+        }
+        if (designId) {
+            params.push('design-id=' + encodeURIComponent(designId));
         }
         const paramsStr = params.join('&');
         return this.http

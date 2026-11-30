@@ -87,10 +87,7 @@
   <mat-form-field appearance="outline" color="accent" class="third-width">
     <mat-label>Export</mat-label>
     <mtx-select [(ngModel)]="dataset!.ref" (ngModelChange)="onFieldChange()" name="dataset-export-ref"
-      appendTo=".ng-select-anchor">
-      @for (e of exports; track e) {
-        <mtx-option [value]="e.ID">{{e.Name}}</mtx-option>
-      }
+      [senergyPagedSelect]="exportSource" bindLabel="Name" bindValue="ID" appendTo=".ng-select-anchor">
     </mtx-select>
   </mat-form-field>
   <mat-form-field appearance="outline" color="accent" class="third-width">

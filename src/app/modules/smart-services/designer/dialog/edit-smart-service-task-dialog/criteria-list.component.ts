@@ -21,6 +21,7 @@ import {
     DeviceTypeAspectModel,
     DeviceTypeAspectNodeModel,
     DeviceTypeDeviceClassModel,
+    DeviceTypeFunctionModel,
 } from '../../../../metadata/device-types-overview/shared/device-type.model';
 import { FunctionsService } from '../../../../metadata/functions/shared/functions.service';
 import { DeviceTypeService } from '../../../../metadata/device-types-overview/shared/device-type.service';
@@ -42,25 +43,48 @@ import { FormsModule } from '@angular/forms';
 import { MatErrorMessagesDirective } from '../../../../../core/directives/matError.directive';
 import { AspectSelectComponent } from '../../../../../core/components/aspect-select/aspect-select.component';
 import { MatButton } from '@angular/material/button';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../../core/components/paged-select/paged-select.directive';
+import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
+import { forkJoin } from 'rxjs';
+import { map } from 'rxjs/operators';
 
 @Component({
     selector: 'senergy-criteria-list',
     templateUrl: './criteria-list.component.html',
     styleUrls: ['./criteria-list.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, MatExpansionPanelDescription, MatFormField, MatLabel, MtxSelect, FormsModule, MtxOption, MatError, MatErrorMessagesDirective, AspectSelectComponent, MatButton]
+    imports: [MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, MatExpansionPanelDescription, MatFormField, MatLabel, MtxSelect, FormsModule, MtxOption, MatError, MatErrorMessagesDirective, AspectSelectComponent, MatButton, PagedSelectDirective]
 })
 export class CriteriaListComponent implements OnInit {
     private functionsService = inject(FunctionsService);
     private deviceTypesService = inject(DeviceTypeService);
     private deviceClassService = inject(DeviceClassesService);
+    private deviceGroupsService = inject(DeviceGroupsService);
 
 
     @Input() criteria_json = '[]';
     @Output() changed: EventEmitter<string> = new EventEmitter<string>();
 
+    /*
+     * Functions and device classes the criteria refer to, for their labels. Not the whole list: a name is
+     * fetched by id once a criteria refers to it, and a picked one is fetched when it is picked.
+     */
     functions: (FunctionsPermSearchModel | { id?: string; name: string })[] = [];
     deviceClasses: (DeviceTypeDeviceClassModel | { id?: string; name: string })[] = [];
+    private requestedFunctions = new Set<string>();
+    private requestedDeviceClasses = new Set<string>();
+
+    functionSource: PagedSelectConfig<DeviceTypeFunctionModel> = {
+        page: (search, limit, offset) => this.functionsService.getFunctions(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        byIds: ids => forkJoin(ids.map(id => this.functionsService.getFunction(id)))
+            .pipe(map(functions => functions.filter((f): f is DeviceTypeFunctionModel => f !== null))),
+    };
+    deviceClassSource: PagedSelectConfig<DeviceTypeDeviceClassModel> = {
+        page: (search, limit, offset) => this.deviceClassService.getDeviceClasses(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        byIds: ids => this.deviceGroupsService.getDeviceClassListByIds(ids),
+    };
     aspects: DeviceTypeAspectModel[] = [];
 
     criteriaList: SmartServiceCriteria[] = [];
@@ -70,12 +94,6 @@ export class CriteriaListComponent implements OnInit {
     private classified = new Map<string, AspectClassification>();
 
     constructor() {
-        this.functionsService.getFunctions('', 9999, 0, 'name', 'asc').subscribe(value => {
-            this.functions = value.result;
-        });
-        this.deviceClassService.getDeviceClasses('', 9999, 0, 'name', 'asc').subscribe(value => {
-            this.deviceClasses = value.result;
-        });
         this.deviceTypesService.getAspectNodesWithFunctionOfDevicesOnly().subscribe((nodes: DeviceTypeAspectNodeModel[]) => {
             this.aspectNodes = nodes;
             this.aspectNames = new Map(nodes.map((node) => [node.id, node.name]));
@@ -86,6 +104,10 @@ export class CriteriaListComponent implements OnInit {
     ngOnInit(): void {
         const parsed = JSON.parse(this.criteria_json);
         this.criteriaList = Array.isArray(parsed) ? parsed.map(editableCriteria) : parsed;
+        if (Array.isArray(this.criteriaList)) {
+            this.nameFunctions(this.criteriaList.map((criteria) => criteria?.function_id));
+            this.nameDeviceClasses(this.criteriaList.map((criteria) => criteria?.device_class_id));
+        }
         this.rebuildAspects();
     }
 
@@ -110,6 +132,30 @@ export class CriteriaListComponent implements OnInit {
     addCriteria(list: SmartServiceCriteria[]): SmartServiceCriteria[] {
         list.push({ interaction: 'request', aspect_id: '', device_class_id: '', function_id: '' });
         return list;
+    }
+
+    /** Fetches the names of the functions not yet known, for the criteria labels. */
+    nameFunctions(ids: (string | null | undefined)[]): void {
+        const missing = [...new Set(ids)].filter((id): id is string => !!id && !this.requestedFunctions.has(id) && !this.functions.some((f) => f.id === id));
+        if (missing.length === 0) {
+            return;
+        }
+        missing.forEach((id) => this.requestedFunctions.add(id));
+        forkJoin(missing.map((id) => this.functionsService.getFunction(id))).subscribe((found) => {
+            this.functions = [...this.functions, ...found.filter((f): f is DeviceTypeFunctionModel => f !== null)];
+        });
+    }
+
+    /** Fetches the names of the device classes not yet known, for the criteria labels. */
+    nameDeviceClasses(ids: (string | null | undefined)[]): void {
+        const missing = [...new Set(ids)].filter((id): id is string => !!id && !this.requestedDeviceClasses.has(id) && !this.deviceClasses.some((c) => c.id === id));
+        if (missing.length === 0) {
+            return;
+        }
+        missing.forEach((id) => this.requestedDeviceClasses.add(id));
+        this.deviceGroupsService.getDeviceClassListByIds(missing).subscribe((found) => {
+            this.deviceClasses = [...this.deviceClasses, ...found];
+        });
     }
 
     criteriaToLabel(criteria: SmartServiceCriteria): string {

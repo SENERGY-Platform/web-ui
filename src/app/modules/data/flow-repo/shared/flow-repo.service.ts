@@ -55,7 +55,7 @@ export class FlowRepoService {
                     feature +
                     ':' +
                     order +
-                    (search ? '&search=' + search : '')+
+                    (search ? '&search=' + encodeURIComponent(search) : '')+
                     (filter ? '&filter=' + filter : ''),
             )
             .pipe(

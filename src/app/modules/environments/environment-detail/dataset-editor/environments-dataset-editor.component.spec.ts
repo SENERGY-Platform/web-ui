@@ -15,7 +15,7 @@
  */
 
 import { ComponentFixture, TestBed, waitForAsync } from '@angular/core/testing';
-import { NO_ERRORS_SCHEMA } from '@angular/core';
+import { NO_ERRORS_SCHEMA, SimpleChange } from '@angular/core';
 import { By } from '@angular/platform-browser';
 import { FormsModule } from '@angular/forms';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
@@ -32,13 +32,20 @@ import { DatasetMeta, DatasetSource } from '../../shared/environments.model';
 import { ExportModel } from '../../../exports/shared/export.model';
 import { provideAppCharts } from '../../../../core/charts/provide-app-charts';
 import { provideRouter } from '@angular/router';
+import { createSpyFromClass, Spy } from 'jasmine-auto-spies';
+import { of } from 'rxjs';
+import { ExportService } from '../../../exports/shared/export.service';
 
 
 describe('EnvironmentsDatasetEditorComponent', () => {
     let component: EnvironmentsDatasetEditorComponent;
     let fixture: ComponentFixture<EnvironmentsDatasetEditorComponent>;
 
+    let exportServiceSpy: Spy<ExportService>;
+
     beforeEach(waitForAsync(() => {
+        exportServiceSpy = createSpyFromClass(ExportService);
+        exportServiceSpy.getAvailableExportsByIds.and.returnValue(of([]));
         TestBed.configureTestingModule({
             schemas: [NO_ERRORS_SCHEMA],
             imports: [
@@ -53,7 +60,7 @@ describe('EnvironmentsDatasetEditorComponent', () => {
                 MtxSelectModule,
                 EnvironmentsDatasetEditorComponent,
             ],
-            providers: [provideAppCharts(), provideRouter([])],
+            providers: [provideAppCharts(), provideRouter([]), { provide: ExportService, useValue: exportServiceSpy }],
         }).compileComponents();
         fixture = TestBed.createComponent(EnvironmentsDatasetEditorComponent);
         component = fixture.componentInstance;
@@ -111,25 +118,38 @@ describe('EnvironmentsDatasetEditorComponent', () => {
             { ID: 'ex-2', Name: 'Temp export', Values: [{ Name: 'temp', Type: 'https://schema.org/Float' }] } as ExportModel,
         ];
 
+        /** Sets the dataset's export ref the way a change of the select does, which loads the export by id. */
+        const selectExport = (ref: string): void => {
+            component.dataset = { origin: 'export', ref };
+            component.ngOnChanges({ dataset: new SimpleChange(undefined, component.dataset, true) });
+        };
+
+        beforeEach(() => {
+            exportServiceSpy.getAvailableExportsByIds.and.callFake((ids: string[]) => of(exports.filter((e) => ids.includes(String(e.ID)))));
+        });
+
         it('looks up the columns of the currently selected export by id', () => {
-            component.exports = exports;
+            selectExport('ex-1');
             expect(component.columnsForExport('ex-1').map((c) => c.Name)).toEqual(['power', 'energy']);
+            selectExport('ex-2');
             expect(component.columnsForExport('ex-2').map((c) => c.Name)).toEqual(['temp']);
+            expect(exportServiceSpy.getAvailableExportsByIds).toHaveBeenCalledWith(['ex-1']);
+            expect(exportServiceSpy.getAvailableExportsByIds).toHaveBeenCalledWith(['ex-2']);
         });
 
         it('returns an empty array for an unset or unknown export id', () => {
-            component.exports = exports;
             expect(component.columnsForExport(undefined)).toEqual([]);
             expect(component.columnsForExport('missing')).toEqual([]);
         });
 
-        it('offers the exports and the columns of the selected export in the template', () => {
-            component.exports = exports;
-            component.dataset = { origin: 'export', ref: 'ex-1' };
+        it('offers the exports as pages of the export source and the columns of the selected export in the template', () => {
+            // the select binds ID, so the identity of an export is its ID (exportSelectSource in production)
+            component.exportSource = { page: () => of({ items: exports }), idOf: (e) => String(e.ID) };
+            selectExport('ex-1');
             fixture.detectChanges();
 
             const exportSelect: MtxSelect = fixture.debugElement.query(By.css('mtx-select[name="dataset-export-ref"]')).componentInstance;
-            expect((exportSelect.items as { $ngOptionLabel: string }[]).map((i) => i.$ngOptionLabel)).toEqual(['Power export', 'Temp export']);
+            expect((exportSelect.items as ExportModel[]).map((i) => i.Name)).toEqual(['Power export', 'Temp export']);
 
             const columnSelect: MtxSelect = fixture.debugElement.query(By.css('mtx-select[name="dataset-export-column"]')).componentInstance;
             expect((columnSelect.items as { $ngOptionLabel: string }[]).map((i) => i.$ngOptionLabel)).toEqual(['power', 'energy']);
@@ -150,7 +170,8 @@ describe('EnvironmentsDatasetEditorComponent', () => {
                     ],
                 } as ExportModel,
             ];
-            component.exports = mixedExports;
+            exportServiceSpy.getAvailableExportsByIds.and.returnValue(of(mixedExports));
+            selectExport('ex-mixed');
             expect(component.columnsForExport('ex-mixed').map((c) => c.Name)).toEqual(['power', 'count', 'usage', 'reading']);
         });
     });

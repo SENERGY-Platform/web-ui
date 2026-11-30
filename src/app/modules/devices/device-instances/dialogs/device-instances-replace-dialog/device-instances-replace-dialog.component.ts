@@ -46,11 +46,12 @@ import { PipelineModel } from 'src/app/modules/data/pipeline-registry/shared/pip
 import { PipelineInputSelectionModel } from 'src/app/modules/data/flow-repo/deploy-flow/shared/pipeline-request.model';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../../core/components/paged-select/paged-select.directive';
 import { MatRadioGroup, MatRadioButton } from '@angular/material/radio';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { MatErrorMessagesDirective } from '../../../../../core/directives/matError.directive';
-import { MtxSelect, MtxOption } from '@ng-matero/extensions/select';
+import { MtxSelect, MtxSelectLabelTemplate, MtxSelectOptionTemplate } from '@ng-matero/extensions/select';
 import { MatButton } from '@angular/material/button';
 import { MatHint } from '@angular/material/form-field';
 import { ThingsService } from '../../../things/shared/things.service';
@@ -84,7 +85,7 @@ export function deploymentElementCriteria(filterCriteria: V2DeploymentsPreparedF
     styleUrls: ['./device-instances-replace-dialog.component.css'],
     providers: [DatePipe],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, ReactiveFormsModule, MatRadioGroup, MatRadioButton, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MtxOption, MatDialogActions, MatButton, MatHint, ThingReadingsEditorComponent]
+    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, ReactiveFormsModule, MatRadioGroup, MatRadioButton, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MtxSelectLabelTemplate, MtxSelectOptionTemplate, PagedSelectDirective, MatDialogActions, MatButton, MatHint, ThingReadingsEditorComponent]
 })
 export class DeviceInstancesReplaceDialogComponent implements OnInit {
   private dialogRef = inject<MatDialogRef<DeviceInstancesReplaceDialogComponent>>(MatDialogRef);
@@ -149,7 +150,8 @@ export class DeviceInstancesReplaceDialogComponent implements OnInit {
 
   deviceTypes: DeviceTypeModel[] = [];
   filteredDeviceTypes: DeviceTypeModel[] = [];
-  deviceInstancesByType = new Map<string, DeviceInstanceModel[]>();
+  /** Devices of the chosen device type, loaded page by page by the device select; none before a type is chosen. */
+  devicesSource: PagedSelectConfig<DeviceInstanceModel> = this.devicesOfType(null);
   allDeviceGroups: DeviceGroupModel[] | undefined;
 
   ngOnInit(): void {
@@ -198,9 +200,9 @@ export class DeviceInstancesReplaceDialogComponent implements OnInit {
       }
     });
     this.form.get('existing.deviceType')?.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(deviceType => {
-      if (deviceType !== null) {
-        this.loadDeviceInstancesByType(deviceType).subscribe();
-      }
+      this.devicesSource = this.devicesOfType(deviceType);
+      // the selected device belongs to the previous type; the list of the new type must not carry it
+      this.form.get('existing.device')?.setValue(null);
     });
   }
 
@@ -584,28 +586,13 @@ export class DeviceInstancesReplaceDialogComponent implements OnInit {
     ).subscribe();
   }
 
-  private loadDeviceInstancesByType(deviceTypeId: string): Observable<DeviceInstanceModel[]> {
-    if (this.deviceInstancesByType.has(deviceTypeId)) {
-      return of(this.deviceInstancesByType.get(deviceTypeId) || []);
-    }
-    return new Observable<DeviceInstanceModel[]>(o => {
-      const deviceInstances: DeviceInstanceModel[] = [];
-      const limit = 9999;
-      let offset = 0;
-      const f = () => {
-        this.deviceInstancesService.getDeviceInstances({ limit, offset, deviceTypeIds: [deviceTypeId] }).subscribe(devices => {
-          deviceInstances.push(...devices.result);
-          offset += devices.result.length;
-          if (deviceInstances.length < devices.total) {
-            f();
-          } else {
-            this.deviceInstancesByType.set(deviceTypeId, deviceInstances);
-            o.next(deviceInstances);
-            o.complete();
-          }
-        });
-      };
-      f();
-    });
+  private devicesOfType(deviceTypeId: string | null): PagedSelectConfig<DeviceInstanceModel> {
+    return {
+      page: (search, limit, offset) => deviceTypeId === null
+        ? of({ items: [] })
+        : this.deviceInstancesService
+          .getDeviceInstances({ limit, offset, searchText: search, deviceTypeIds: [deviceTypeId] })
+          .pipe(map(devices => ({ items: devices.result, total: devices.total }))),
+    };
   }
 }

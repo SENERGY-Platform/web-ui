@@ -38,6 +38,7 @@ import { DeviceTypeAspectNodeModel, DeviceTypeDeviceClassModel, DeviceTypeFuncti
 import { DeviceTypeService } from '../../../../metadata/device-types-overview/shared/device-type.service';
 import { DeviceGroupCriteriaModel, DeviceGroupDisplayModel } from '../../../../devices/device-groups/shared/device-groups.model';
 import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
+import { DeviceInstancesService } from '../../../../devices/device-instances/shared/device-instances.service';
 import { FunctionsService } from '../../../../metadata/functions/shared/functions.service';
 import { ErrorHandlerService } from '../../../../../core/services/error-handler.service';
 import { ExportDataService } from '../../../../../widgets/shared/export-data.service';
@@ -102,7 +103,35 @@ class MockFunctionsService {
     }
 }
 
+class MockDeviceInstancesService {
+    getDeviceInstances(): Observable<{ result: DeviceInstanceModel[]; total: number }> {
+        return of({ result: [device, otherDevice], total: 2 });
+    }
+
+    getDeviceListByIds(ids: string[]): Observable<DeviceInstanceModel[]> {
+        return of([device, otherDevice].filter((d) => ids.includes(d.id)));
+    }
+}
+
 class MockDeviceGroupsService {
+    /** The groups the service knows; the generated ones are left out of the listing unless asked for. */
+    groups: DeviceGroupDisplayModel[] = [];
+    /** When set, the answer to a load by id, so a test decides when the group arrives. */
+    byIdsAnswer: Observable<DeviceGroupDisplayModel[]> | null = null;
+
+    getDeviceGroups(): Observable<{ result: DeviceGroupDisplayModel[]; total: number }> {
+        return of({ result: this.groups, total: this.groups.length });
+    }
+
+    getDeviceGroupsWithoutGenerated(): Observable<{ result: DeviceGroupDisplayModel[]; total: number }> {
+        const result = this.groups.filter((g) => !g.auto_generated_by_device);
+        return of({ result, total: result.length });
+    }
+
+    getDeviceGroupListByIds(ids: string[]): Observable<DeviceGroupDisplayModel[]> {
+        return this.byIdsAnswer ?? of(this.groups.filter((g) => ids.includes(g.id)));
+    }
+
     getAspectListByIds(): Observable<DeviceTypeAspectNodeModel[]> {
         return of([]);
     }
@@ -157,12 +186,12 @@ describe('QueryEditorComponent', () => {
                 { provide: ExportDataService, useClass: MockExportDataService },
                 { provide: FunctionsService, useClass: MockFunctionsService },
                 { provide: DeviceGroupsService, useClass: MockDeviceGroupsService },
+                { provide: DeviceInstancesService, useClass: MockDeviceInstancesService },
             ],
         }).compileComponents();
         fixture = TestBed.createComponent(QueryEditorComponent);
         component = fixture.componentInstance;
-        component.allDevices = [device, otherDevice];
-        component.allDeviceGroups = [deviceGroup];
+        (TestBed.inject(DeviceGroupsService) as unknown as MockDeviceGroupsService).groups = [deviceGroup];
         exportDataService = TestBed.inject(ExportDataService) as unknown as MockExportDataService;
         errorHandlerService = TestBed.inject(ErrorHandlerService);
         dialog = TestBed.inject(MatDialog);
@@ -419,15 +448,15 @@ describe('QueryEditorComponent', () => {
             expect(component.control('criteria').value).toEqual(criterion2);
         });
 
-        // The report component loads the device groups asynchronously, possibly after the object was selected.
-        it('should restore the criteria once the device groups arrive after the form', () => {
-            component.allDeviceGroups = [];
+        // The group of a loaded report comes by id, which may answer after the form was bound.
+        it('should restore the criteria once the group arrives after the form', () => {
+            const pending = new Subject<DeviceGroupDisplayModel[]>();
+            (TestBed.inject(DeviceGroupsService) as unknown as MockDeviceGroupsService).byIdsAnswer = pending;
             component.form = queryFormOf({ deviceGroupId: 'g1', columns: [{ criteria: criterion2 }] });
             component.ngOnInit();
             expect(component.groupCriteria).toEqual([]);
 
-            component.allDeviceGroups = [deviceGroup];
-            component.ngOnChanges({ allDeviceGroups: new SimpleChange([], [deviceGroup], false) });
+            pending.next([deviceGroup]);
 
             expect(component.groupCriteria).toEqual([criterion1, criterion2]);
             expect(component.control('criteria').value).toEqual(criterion2);
@@ -448,52 +477,51 @@ describe('QueryEditorComponent', () => {
             const generatedGroup = {
                 id: 'g-dev', name: 'Device 1', image: '', device_ids: ['d1'], criteria: [criterion2], auto_generated_by_device: 'd1',
             } as DeviceGroupDisplayModel;
+            const groups = () => TestBed.inject(DeviceGroupsService) as unknown as MockDeviceGroupsService;
+            /** The ids of the first page the group select would list. */
+            const listedIds = (): string[] => {
+                let ids: string[] = [];
+                component.deviceGroupsSource.page('', 100, 0).subscribe((page) => ids = page.items.map((g) => g.id));
+                return ids;
+            };
 
             it('should hide groups generated for single devices by default', () => {
-                component.allDeviceGroups = [deviceGroup, generatedGroup];
+                groups().groups = [deviceGroup, generatedGroup];
                 component.form = queryFormOf({ source: 'group' });
                 component.ngOnInit();
 
-                expect(component.deviceGroupOptions.map(g => g.id)).toEqual(['g1']);
+                expect(listedIds()).toEqual(['g1']);
             });
 
             it('should list them once asked for, and hide them again', () => {
-                component.allDeviceGroups = [deviceGroup, generatedGroup];
+                groups().groups = [deviceGroup, generatedGroup];
                 component.form = queryFormOf({});
                 component.ngOnInit();
 
                 component.setShowGeneratedGroups(true);
-                expect(component.deviceGroupOptions.map(g => g.id)).toEqual(['g1', 'g-dev']);
+                expect(listedIds()).toEqual(['g1', 'g-dev']);
 
                 component.setShowGeneratedGroups(false);
-                expect(component.deviceGroupOptions.map(g => g.id)).toEqual(['g1']);
+                expect(listedIds()).toEqual(['g1']);
             });
 
-            // A saved report may use a generated group; hiding it would make the select look empty.
-            it('should keep a selected generated group listed', () => {
-                component.allDeviceGroups = [deviceGroup, generatedGroup];
+            // A saved report may use a generated group: it is fetched by id, and its criteria still apply.
+            it('should fetch a selected generated group by id and keep its criteria', () => {
+                groups().groups = [deviceGroup, generatedGroup];
                 component.form = queryFormOf({ deviceGroupId: 'g-dev', columns: [{ criteria: criterion2 }] });
                 component.ngOnInit();
 
-                expect(component.deviceGroupOptions.map(g => g.id)).toEqual(['g1', 'g-dev']);
-            });
-
-            it('should filter groups that arrive after the form', () => {
-                component.allDeviceGroups = [];
-                component.form = queryFormOf({});
-                component.ngOnInit();
-
-                component.allDeviceGroups = [deviceGroup, generatedGroup];
-                component.ngOnChanges({ allDeviceGroups: new SimpleChange([], component.allDeviceGroups, false) });
-
-                expect(component.deviceGroupOptions.map(g => g.id)).toEqual(['g1']);
+                let byId: string[] = [];
+                component.deviceGroupsSource.byIds?.(['g-dev']).subscribe((found) => byId = found.map((g) => g.id));
+                expect(byId).toEqual(['g-dev']);
+                expect(component.groupCriteria).toEqual([criterion2]);
             });
         });
 
         it('should reset the criteria when the device group changes', () => {
             const otherGroup =
                 { id: 'g2', name: 'Group 2', image: '', device_ids: [], criteria: [] } as DeviceGroupDisplayModel;
-            component.allDeviceGroups = [deviceGroup, otherGroup];
+            (TestBed.inject(DeviceGroupsService) as unknown as MockDeviceGroupsService).groups = [deviceGroup, otherGroup];
             component.form = queryFormOf({ deviceGroupId: 'g1', columns: [{ criteria: criterion2 }] });
             component.ngOnInit();
 

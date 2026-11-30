@@ -266,7 +266,7 @@ describe('EnvironmentDetailComponent', () => {
         // rather than backed by a real request/flush, the same way it is stubbed elsewhere in
         // this codebase (see e.g. device-status-edit-dialog.component.spec.ts).
         exportServiceSpy = createSpyFromClass(ExportService);
-        exportServiceSpy.getAvailableExports.and.returnValue(of([]));
+        exportServiceSpy.exportSelectSource.and.returnValue({ page: () => of({ items: [] }) });
         TestBed.configureTestingModule({
             imports: [
                 CommonModule,
@@ -382,19 +382,9 @@ describe('EnvironmentDetailComponent', () => {
     });
 
     describe('exports (dataset source export origin)', () => {
-        it('loads the available exports once and hands them to the dataset editor', () => {
-            const exports: ExportModel[] = [{ ID: 'ex-1', Name: 'Power export' } as ExportModel];
-            exportServiceSpy.getAvailableExports.and.returnValue(of(exports));
-
-            loadWith(nestedEnvironment);
-
-            expect(exportServiceSpy.getAvailableExports).toHaveBeenCalledTimes(1);
-            expect(component.exports).toEqual(exports);
-        });
-
-        it('binds the loaded exports into a channel\'s dataset editor', () => {
-            const exports: ExportModel[] = [{ ID: 'ex-1', Name: 'Power export' } as ExportModel];
-            exportServiceSpy.getAvailableExports.and.returnValue(of(exports));
+        it('gives the dataset editor the paged export source of ExportService', () => {
+            const source = { page: () => of({ items: [] as ExportModel[] }) };
+            exportServiceSpy.exportSelectSource.and.returnValue(source);
             loadWith(nestedEnvironment);
 
             const channelNode = component.root!.children[0].children[0].children[0];
@@ -403,7 +393,7 @@ describe('EnvironmentDetailComponent', () => {
             fixture.detectChanges();
 
             const editor = fixture.debugElement.query(By.directive(EnvironmentsDatasetEditorComponent)).componentInstance as EnvironmentsDatasetEditorComponent;
-            expect(editor.exports).toEqual(exports);
+            expect(editor.exportSource).toBe(source);
         });
     });
 

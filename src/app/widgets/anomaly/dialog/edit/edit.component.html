@@ -28,13 +28,13 @@
             <mat-error senergyError [label]="'Widget name'"></mat-error>
           </mat-form-field>
         }
-        @if (exports.length > 0 && userHasUpdatePropertiesAuthorization) {
+        @if (hasExports && userHasUpdatePropertiesAuthorization) {
           <div class="ly-column">
             <h2>Anomaly Export</h2>
             <mat-form-field class="full-width">
               <mat-label>Choose Export</mat-label>
               <mat-error senergyError [label]="'Export'"></mat-error>
-              <mtx-select formControlName="export" required [items]="exports" bindLabel="name"
+              <mtx-select formControlName="export" required [senergyPagedSelect]="exportSource" bindLabel="name"
                 appendTo=".ng-select-anchor">
               </mtx-select>
             </mat-form-field>
@@ -76,7 +76,7 @@
             <div><mat-checkbox formControlName="showDebug">Show interpretability data?</mat-checkbox></div>
           </div>
         }
-        @if (exports.length === 0) {
+        @if (!hasExports) {
           <div>
             No export available
           </div>

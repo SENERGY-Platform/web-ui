@@ -17,7 +17,7 @@
 import { ChangeDetectorRef, Component, EventEmitter, Input, OnInit, Output, ChangeDetectionStrategy, inject } from '@angular/core';
 import { FormControl, FormRecord, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { AddTagFn } from '../../model/mtx-select.model';
-import { forkJoin, map, Observable } from 'rxjs';
+import { catchError, finalize, forkJoin, map, Observable, of } from 'rxjs';
 import { FilterDialogConfigModel, FilterDialogFieldModel, FilterDialogResultModel } from './shared/filter-dialog.model';
 import { MatDialogTitle, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
 import { CdkScrollable } from '@angular/cdk/scrolling';
@@ -29,6 +29,7 @@ import { MatFormField, MatPrefix, MatLabel, MatHint } from '@angular/material/fo
 import { MatIcon } from '@angular/material/icon';
 import { MtxSelect } from '@ng-matero/extensions/select';
 import { MatButton } from '@angular/material/button';
+import { PagedSelectDirective } from '../paged-select/paged-select.directive';
 
 /**
  * Renders the content of a filter dialog based on a list of field descriptions. Is meant to be used as the only
@@ -39,7 +40,7 @@ import { MatButton } from '@angular/material/button';
     templateUrl: './filter-dialog.component.html',
     styleUrls: ['./filter-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, SpinnerComponent, FormsModule, ReactiveFormsModule, MatDivider, MatCheckbox, MatFormField, MatIcon, MatPrefix, MatLabel, MtxSelect, MatHint, MatDialogActions, MatButton]
+    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, SpinnerComponent, FormsModule, ReactiveFormsModule, MatDivider, MatCheckbox, MatFormField, MatIcon, MatPrefix, MatLabel, MtxSelect, MatHint, MatDialogActions, MatButton, PagedSelectDirective]
 })
 export class FilterDialogComponent implements OnInit {
     private cd = inject(ChangeDetectorRef);
@@ -53,6 +54,8 @@ export class FilterDialogComponent implements OnInit {
     items: { [key: string]: any[] } = {};
     addTagFns: { [key: string]: boolean | AddTagFn } = {};
     ready = false;
+    /** A filter run waits for the labels of paged fields; a second click meanwhile must not emit a second result. */
+    private filtering = false;
 
     ngOnInit(): void {
         this.config.fields.forEach(field => {
@@ -65,6 +68,22 @@ export class FilterDialogComponent implements OnInit {
     }
 
     filter(): void {
+        if (this.filtering) {
+            return;
+        }
+        // the options of a paged field are not in memory, so the labels of its selected values are fetched first
+        const pending = this.config.fields
+            .filter(field => field.source !== undefined && field.type !== 'checkbox')
+            .map(field => this.optionsOfSelection(field).pipe(map(options => this.items[field.key] = options)));
+        if (pending.length === 0) {
+            this.emitResult();
+            return;
+        }
+        this.filtering = true;
+        forkJoin(pending).pipe(finalize(() => this.filtering = false)).subscribe(() => this.emitResult());
+    }
+
+    private emitResult(): void {
         const values: { [key: string]: any } = {};
         const labels: { [key: string]: string[] } = {};
         this.config.fields.forEach(field => {
@@ -74,6 +93,15 @@ export class FilterDialogComponent implements OnInit {
             }
         });
         this.filterEvent.emit({ values, labels });
+    }
+
+    private optionsOfSelection(field: FilterDialogFieldModel): Observable<any[]> {
+        const ids = this.valuesOf(this.form.controls[field.key].value).map(value => String(value));
+        const byIds = field.source?.byIds;
+        if (ids.length === 0 || byIds === undefined) {
+            return of([]);
+        }
+        return byIds(ids).pipe(catchError(() => of([])));
     }
 
     close(): void {

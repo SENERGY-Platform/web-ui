@@ -30,7 +30,7 @@ describe('ThingsDeviceLinkDialogComponent', () => {
 
     beforeEach(async () => {
         dialogRef = jasmine.createSpyObj('MatDialogRef', ['close']);
-        const deviceInstancesService = jasmine.createSpyObj('DeviceInstancesService', ['getDeviceInstances']);
+        const deviceInstancesService = jasmine.createSpyObj('DeviceInstancesService', ['getDeviceInstances', 'getDeviceListByIds']);
         deviceInstancesService.getDeviceInstances.and.returnValue(
             of({
                 result: [
@@ -39,6 +39,9 @@ describe('ThingsDeviceLinkDialogComponent', () => {
                 ],
                 total: 2,
             }),
+        );
+        deviceInstancesService.getDeviceListByIds.and.returnValue(
+            of([{ id: 'd1', name: 'raw-1', display_name: 'Meter one', device_type_id: 'dt1' }]),
         );
         const deviceTypeService = jasmine.createSpyObj('DeviceTypeService', ['getDeviceType', 'getValuePathsAndContentVariables']);
         deviceTypeService.getDeviceType.and.returnValue(of(null));
@@ -56,7 +59,9 @@ describe('ThingsDeviceLinkDialogComponent', () => {
     });
 
     it('lists the devices with display name or name', () => {
-        expect(component.devices).toEqual([
+        let listed: unknown[] = [];
+        component.devicesSource.page('', 100, 0).subscribe((page) => (listed = page.items));
+        expect(listed).toEqual([
             { id: 'd1', label: 'Meter one', deviceTypeId: 'dt1' },
             { id: 'd2', label: 'raw-2', deviceTypeId: 'dt1' },
         ]);
@@ -114,9 +119,12 @@ describe('ThingsDeviceLinkDialogComponent for a meter', () => {
 
     beforeEach(async () => {
         dialogRef = jasmine.createSpyObj('MatDialogRef', ['close']);
-        const deviceInstancesService = jasmine.createSpyObj('DeviceInstancesService', ['getDeviceInstances']);
+        const deviceInstancesService = jasmine.createSpyObj('DeviceInstancesService', ['getDeviceInstances', 'getDeviceListByIds']);
         deviceInstancesService.getDeviceInstances.and.returnValue(
             of({ result: [{ id: 'd1', name: 'raw-1', display_name: 'Meter one', device_type_id: 'dt1' }], total: 1 }),
+        );
+        deviceInstancesService.getDeviceListByIds.and.returnValue(
+            of([{ id: 'd1', name: 'raw-1', display_name: 'Meter one', device_type_id: 'dt1' }]),
         );
         const deviceTypeService = jasmine.createSpyObj('DeviceTypeService', ['getDeviceType', 'getValuePathsAndContentVariables']);
         deviceTypeService.getDeviceType.and.returnValue(

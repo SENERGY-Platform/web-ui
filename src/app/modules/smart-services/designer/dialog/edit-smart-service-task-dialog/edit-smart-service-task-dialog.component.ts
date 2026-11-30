@@ -23,7 +23,6 @@ import {
 } from '../../shared/designer.model';
 import { ProcessRepoService } from '../../../../processes/process-repo/shared/process-repo.service';
 import { DeploymentsService } from '../../../../processes/deployments/shared/deployments.service';
-import { ProcessModel } from '../../../../processes/process-repo/shared/process.model';
 import {
     V2DeploymentsPreparedModel
 } from '../../../../processes/deployments/shared/deployments-prepared-v2.model';
@@ -34,6 +33,7 @@ import { ParseModel } from '../../../../data/flow-repo/shared/parse.model';
 import {
     BpmnElement,
     BpmnParameterWithLabel,
+    DesignerProcessModel,
 } from '../../../../processes/designer/shared/designer.model';
 import { ImportInstanceConfigModel, ImportInstancesModel } from '../../../../imports/import-instances/shared/import-instances.model';
 import {
@@ -50,7 +50,12 @@ import {
     DeviceTypeAspectModel,
     DeviceTypeAspectNodeModel,
     DeviceTypeDeviceClassModel,
+    DeviceTypeFunctionModel,
 } from '../../../../metadata/device-types-overview/shared/device-type.model';
+import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../../core/components/paged-select/paged-select.directive';
+import { forkJoin } from 'rxjs';
+import { map } from 'rxjs/operators';
 import { FunctionsService } from '../../../../metadata/functions/shared/functions.service';
 import { DeviceTypeService } from '../../../../metadata/device-types-overview/shared/device-type.service';
 import { DeviceClassesService } from '../../../../metadata/device-classes/shared/device-classes.service';
@@ -120,7 +125,7 @@ import { parseSvgImage, svgImageMarkup } from '../../../../../core/svg-image';
     templateUrl: './edit-smart-service-task-dialog.component.html',
     styleUrls: ['./edit-smart-service-task-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, MatTabGroup, MatTab, MatFormField, MatLabel, MatInput, FormsModule, MatError, MatErrorMessagesDirective, NgFor, NgIf, MtxSelect, MatCheckbox, CheckboxValueDirective, MatCard, MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, MatIconButton, MatTooltip, MatIcon, MatSuffix, MatMenuTrigger, MatMenu, MatMenuItem, MtxOption, MatExpansionPanelDescription, MatDivider, CriteriaListComponent, EsstdExportComponentComponent, IsJsonValidatorDirective, MatTabContent, CodeEditorComponent, MatButton, AspectSelectComponent, MatExpansionPanelContent, MatDialogActions]
+    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, MatTabGroup, MatTab, MatFormField, MatLabel, MatInput, FormsModule, MatError, MatErrorMessagesDirective, NgFor, NgIf, MtxSelect, MatCheckbox, CheckboxValueDirective, MatCard, MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, MatIconButton, MatTooltip, MatIcon, MatSuffix, MatMenuTrigger, MatMenu, MatMenuItem, MtxOption, MatExpansionPanelDescription, MatDivider, CriteriaListComponent, EsstdExportComponentComponent, IsJsonValidatorDirective, MatTabContent, CodeEditorComponent, MatButton, AspectSelectComponent, MatExpansionPanelContent, MatDialogActions, PagedSelectDirective]
 })
 export class EditSmartServiceTaskDialogComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<EditSmartServiceTaskDialogComponent>>(MatDialogRef);
@@ -133,6 +138,7 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
     private functionsService = inject(FunctionsService);
     private deviceTypesService = inject(DeviceTypeService);
     private deviceClassService = inject(DeviceClassesService);
+    private deviceGroupsService = inject(DeviceGroupsService);
     private dialogParams = inject<{
         info: SmartServiceTaskDescription;
         element: BpmnElement;
@@ -142,8 +148,6 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
     result: SmartServiceTaskDescription;
     tabs: string[] = ['process_deployment', 'process_deployment_start', 'analytics', 'export', 'import', 'info', 'device_repository', 'watcher'];
 
-    flows: FlowModel[] | null = null;
-    processModels: ProcessModel[] | null = null;
     selectedProcessModelPreparation: V2DeploymentsPreparedModel | null = null;
     knownInputValues = new Map<string, SmartServiceTaskInputDescription>();
 
@@ -157,7 +161,6 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
     exportRequest: ServingRequest;
     importRequest: ImportInstancesModel;
     importRequestConfigValueType: Map<string, string> = new Map();
-    importTypes: ImportTypeModel[] = [];
     knownImportTypes: Map<string, ImportTypeModel> = new Map();
     importOverwrites: { config_name: string; json_value: string }[] = [];
     availableAnalyticsIotSelections: { name: string; value: string }[];
@@ -195,7 +198,10 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
         }
         this.result = dialogParams.info;
         this.init = dialogParams.info;
-        this.ensureResultFields();
+        // the parameters of a stored analytics flow, read once when the dialog opens; the getter also adds a missing flow input
+        if (this.analyticsFlowId) {
+            this.ensureAnalyticsFlowParameter(this.analyticsFlowId);
+        }
         this.availableProcessVariables = this.getIncomingOutputs(dialogParams.element);
         this.availableAnalyticsIotSelections = this.getAvailableAnalyticsIotSelections();
         this.availableProcessIotSelections = this.getAvailableProcessIotSelections();
@@ -203,7 +209,6 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
         this.addImportIotEntityWithPathToAvailableVariables();
         this.exportRequest = this.parseExport(this.result.inputs.find(value => value.name === 'export.request')?.value || '{"generated": true}');
         this.importRequest = this.parseImport(this.result.inputs.find(value => value.name === 'import.request')?.value || '{}');
-        this.importTypeService.listImportTypes('', 9999, 0, 'name.asc').subscribe(value => this.importTypes = value.result);
         if (this.importRequest.import_type_id) {
             this.loadImportType(false);
         }
@@ -349,21 +354,12 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
         return processVariables.concat(placeholders);
     };
 
-    ensureResultFields() {
-        const processDeploymentTopic = this.tabs[0];
-        if (!this.processModels && this.result.topic === processDeploymentTopic) {
-            this.processRepo.getProcessModels('', 9999, 0, 'date', 'asc').subscribe(value => this.processModels = value.result);
-        }
-        this.ensureFlowList();
-    }
-
     get activeIndex(): number {
         return this.tabs.indexOf(this.result.topic);
     }
 
     set activeIndex(index: number) {
         this.result.topic = this.tabs[index];
-        this.ensureResultFields();
     }
 
     /******************************
@@ -463,7 +459,6 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
                             }
                         }
                         if (element.message_event) {
-                            this.ensureFlowList();
                             const selectionKey = 'process_deployment.' + element.bpmn_id + '.selection';
                             this.result.inputs.push(this.knownInputValues.get(selectionKey) || { name: selectionKey, value: '{}', type: 'text' });
                             const eventFlowKey = 'process_deployment.' + element.bpmn_id + '.event.flow_id';
@@ -502,18 +497,6 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
                         }
                         return true;
                     });
-                }
-            });
-        }
-    }
-
-    ensureFlowList() {
-        if (!this.flows) {
-            this.flowService.getFlows('', 9999, 0, 'name', 'asc').subscribe(flows => {
-                this.flows = flows.flows;
-                const currentFlowId = this.analyticsFlowId;
-                if (currentFlowId) {
-                    this.ensureAnalyticsFlowParameter(currentFlowId);
                 }
             });
         }
@@ -720,11 +703,12 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
 
     set analyticsFlowId(value: string) {
         this.setFieldValue(this.analyticsFlowIdFieldName, 'text', value);
-        const flow = this.flows?.find(e => e._id === value);
-        const flowName = flow?.name;
-        if (flowName) {
-            this.analyticsPipelineName = flowName;
-        }
+        // the name of the chosen flow; set when it arrives, unless another flow was chosen meanwhile
+        this.flowService.getFlow(value).subscribe(flow => {
+            if (flow?.name && this.analyticsFlowId === value) {
+                this.analyticsPipelineName = flow.name;
+            }
+        });
         this.ensureAnalyticsFlowParameter(value);
     }
 
@@ -1154,6 +1138,41 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
 
     functions: (FunctionsPermSearchModel | { id?: string; name: string })[] = [];
     deviceClasses: (DeviceTypeDeviceClassModel | { id?: string; name: string })[] = [];
+
+    // the selects of the criteria page the list from the server; the full lists above stay for the script completions and the labels
+    functionSource: PagedSelectConfig<DeviceTypeFunctionModel> = {
+        page: (search, limit, offset) => this.functionsService.getFunctions(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        byIds: ids => forkJoin(ids.map(id => this.functionsService.getFunction(id)))
+            .pipe(map(functions => functions.filter((f): f is DeviceTypeFunctionModel => f !== null))),
+    };
+    deviceClassSource: PagedSelectConfig<DeviceTypeDeviceClassModel> = {
+        page: (search, limit, offset) => this.deviceClassService.getDeviceClasses(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        byIds: ids => this.deviceGroupsService.getDeviceClassListByIds(ids),
+    };
+    processModelSource: PagedSelectConfig<{ _id: string; name: string }> = {
+        page: (search, limit, offset) => this.processRepo.getProcessModels(search, limit, offset, 'date', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        // the by-id response is the stored process with its name; DesignerProcessModel does not declare the name
+        byIds: ids => forkJoin(ids.map(id => this.processRepo.getProcessModel(id))).pipe(
+            map(models => models.filter((m): m is DesignerProcessModel => m !== null)
+                .map(m => ({_id: m._id, name: (m as DesignerProcessModel & { name?: string }).name ?? ''}))),
+        ),
+        idOf: model => model._id,
+    };
+    importTypeSource: PagedSelectConfig<ImportTypeModel> = {
+        page: (search, limit, offset) => this.importTypeService.listImportTypes(search, limit, offset, 'name.asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        byIds: ids => this.importTypeService.listImportTypes('', ids.length, 0, 'name.asc', ids).pipe(map(value => value.result)),
+    };
+    flowSource: PagedSelectConfig<FlowModel> = {
+        page: (search, limit, offset) => this.flowService.getFlows(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.flows, total: value.total}))),
+        byIds: ids => forkJoin(ids.map(id => this.flowService.getFlow(id)))
+            .pipe(map(flows => flows.filter((f): f is FlowModel => f !== null))),
+        idOf: flow => flow._id || '',
+    };
     aspects: DeviceTypeAspectModel[] = [];
     aspectNodes: DeviceTypeAspectNodeModel[] = [];
     private aspectNames = new Map<string, string>();

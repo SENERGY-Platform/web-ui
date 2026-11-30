@@ -16,10 +16,9 @@
 
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
-import { of } from 'rxjs';
+import { firstValueFrom, of } from 'rxjs';
 import { ReleaseDesignDialogComponent } from './release-design-dialog.component';
 import { SmartServiceReleasesService } from '../../shared/release.service';
-import { AuthorizationService } from '../../../../../core/services/authorization.service';
 import { SmartServiceReleaseModel } from '../../shared/release.model';
 
 describe('ReleaseDesignDialogComponent', () => {
@@ -30,16 +29,22 @@ describe('ReleaseDesignDialogComponent', () => {
     const release = (id: string, designId: string, creator: string, name: string, description = ''): SmartServiceReleaseModel =>
         ({ id, design_id: designId, creator, name, description, created_at: '' });
 
+    /** Answers like the repository: design-id, own and exclude-design-id filter, then the page is cut. */
+    const repository = (all: SmartServiceReleaseModel[]) =>
+        (limit: number, offset: number, _search: string, _rights: string, _latest: boolean, own?: boolean, excludeDesignId?: string, designId?: string) => {
+            const matching = all.filter((r) => (!own || r.creator === 'alice') && (!excludeDesignId || r.design_id !== excludeDesignId) && (!designId || r.design_id === designId));
+            return of({ releases: matching.slice(offset, offset + limit), total: matching.length });
+        };
+
     async function create(releases: SmartServiceReleaseModel[]): Promise<void> {
         close = jasmine.createSpy('close');
-        getReleaseList = jasmine.createSpy('getReleaseList').and.returnValue(of({ releases, total: releases.length }));
+        getReleaseList = jasmine.createSpy('getReleaseList').and.callFake(repository(releases));
         await TestBed.configureTestingModule({
             imports: [ReleaseDesignDialogComponent],
             providers: [
                 { provide: MatDialogRef, useValue: { close } },
                 { provide: MAT_DIALOG_DATA, useValue: { design: { id: 'design-new', name: 'Room info', description: 'rebuilt', bpmn_xml: '', svg_xml: '', user_id: 'alice' } } },
                 { provide: SmartServiceReleasesService, useValue: { getReleaseList } },
-                { provide: AuthorizationService, useValue: { getUserId: () => 'alice' } },
             ],
         }).compileComponents();
         fixture = TestBed.createComponent(ReleaseDesignDialogComponent);
@@ -58,9 +63,14 @@ describe('ReleaseDesignDialogComponent', () => {
             release('r-shared', 'design-c', 'bob', 'Shared with alice'),
         ]));
 
-        it('asks for the current releases and offers those of the user from other designs, by name', () => {
-            expect(getReleaseList).toHaveBeenCalledOnceWith(9999, 0, '', 'w', true);
-            expect(fixture.componentInstance.candidates).toEqual([{ id: 'r-a', label: 'Alarm' }, { id: 'r-b', label: 'Heating - rooms' }]);
+        it('looks for its own release with one request filtered by the design id', () => {
+            expect(getReleaseList).toHaveBeenCalledWith(1, 0, '', 'w', true, undefined, undefined, 'design-new');
+        });
+
+        it('asks the server for the releases of the user from other designs and names them', async () => {
+            const page = await firstValueFrom(fixture.componentInstance.candidateSource.page('', 100, 0));
+            expect(getReleaseList).toHaveBeenCalledWith(100, 0, '', 'w', true, true, 'design-new');
+            expect(page.items).toEqual([{ id: 'r-b', label: 'Heating - rooms' }, { id: 'r-a', label: 'Alarm' }]);
             expect(el().textContent).toContain('Update of release');
         });
 

@@ -23,10 +23,11 @@ import {
 } from '../../device-types-overview/shared/device-type.model';
 import { ConceptsService } from '../shared/concepts.service';
 import {CharacteristicsService} from '../../characteristics/shared/characteristics.service';
-import {forkJoin, Observable} from 'rxjs';
-import {map} from 'rxjs/operators';
+import {of} from 'rxjs';
+import {map, switchMap} from 'rxjs/operators';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
 import { MatFormField, MatLabel, MatError, MatSuffix } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { MatErrorMessagesDirective } from '../../../../core/directives/matError.directive';
@@ -41,7 +42,7 @@ import { IsJsonValidatorDirective } from '../../../../core/validators/is-json-va
     templateUrl: './concepts-edit-dialog.component.html',
     styleUrls: ['./concepts-edit-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, MatFormField, MatLabel, MatInput, ReactiveFormsModule, MatError, MatErrorMessagesDirective, MtxSelect, MtxOption, MatDivider, MatIconButton, MatIcon, MatButton, MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, IsJsonValidatorDirective, MatSuffix, MatDialogActions]
+    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, MatFormField, MatLabel, MatInput, ReactiveFormsModule, MatError, MatErrorMessagesDirective, MtxSelect, MtxOption, MatDivider, MatIconButton, MatIcon, MatButton, MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, IsJsonValidatorDirective, MatSuffix, MatDialogActions, PagedSelectDirective]
 })
 export class ConceptsEditDialogComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<ConceptsEditDialogComponent>>(MatDialogRef);
@@ -55,7 +56,10 @@ export class ConceptsEditDialogComponent implements OnInit {
     // Starts as '', which the template iterates as an empty list until the concept is loaded.
     characteristicsControl = new FormControl<DeviceTypeCharacteristicsModel[] | null>('' as unknown as null, [Validators.required]);
     baseCharacteristicControl = new FormControl<string | null | undefined>('', [Validators.required]);
-    characteristics: DeviceTypeCharacteristicsModel[] = [];
+    characteristicSource: PagedSelectConfig<DeviceTypeCharacteristicsModel> = {
+        page: (search, limit, offset) => this.characteristicsService.getCharacteristics(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+    };
     concept: DeviceTypeConceptModel|undefined;
     ready = false;
 
@@ -77,20 +81,22 @@ export class ConceptsEditDialogComponent implements OnInit {
     }
 
     ngOnInit(): void {
-        const obs: Observable<any>[] = [];
-        obs.push(this.conceptsService.getConceptWithoutCharacteristics(this.conceptId).pipe(map((concept: DeviceTypeConceptModel | null) => {
-            if (concept !== null) {
-                this.concept = concept;
-            }
-        })));
-        obs.push(this.characteristicsService.getCharacteristics('', 9999, 0, 'name', 'asc').pipe(map(characteristics => {
-            this.characteristics = characteristics.result;
-        })));
-        forkJoin(obs).subscribe(() => {
+        this.conceptsService.getConceptWithoutCharacteristics(this.conceptId).pipe(
+            switchMap((concept: DeviceTypeConceptModel | null) => {
+                if (concept !== null) {
+                    this.concept = concept;
+                }
+                const ids = this.concept?.characteristic_ids ?? [];
+                if (ids.length === 0) {
+                    return of([] as DeviceTypeCharacteristicsModel[]);
+                }
+                return this.characteristicsService.getCharacteristics('', ids.length, 0, 'name', 'asc', ids).pipe(map(value => value.result));
+            }),
+        ).subscribe(characteristics => {
             this.baseCharacteristicControl.setValue(this.concept?.base_characteristic_id);
             this.nameFormControl.setValue(this.concept?.name);
             this.idFormControl.setValue(this.concept?.id);
-            this.characteristicsControl.setValue(this.characteristics.filter(c => this.concept?.characteristic_ids.some(id => id === c.id)));
+            this.characteristicsControl.setValue(characteristics);
             this.baseCharacteristicControl.setValue(this.concept?.base_characteristic_id);
             this.ready = true;
             this.cd.detectChanges();

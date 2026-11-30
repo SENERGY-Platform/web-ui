@@ -44,19 +44,9 @@
             <td mat-footer-cell *matFooterCellDef>
               <mat-form-field class="full-width">
                 <mat-label>Deployment</mat-label>
-                <input type="text" placeholder="Choose Deployment" matInput formControlName="deployment" [matAutocomplete]="auto">
-                <mat-autocomplete #auto="matAutocomplete" [displayWith]="displayFn"> <!-- TODO replace with mtx-select; redesign formGroup -->
-                  @for (option of filteredDeployments | async; track option) {
-                    <mat-option [value]="option">
-                      {{option.name}}
-                    </mat-option>
-                  }
-                </mat-autocomplete>
-                @if (formGroup.get('deployment')?.hasError('valid') === false) {
-                  <mat-error>
-                    Please enter a valid deployment!
-                  </mat-error>
-                }
+                <mtx-select placeholder="Choose Deployment" formControlName="deployment" [senergyPagedSelect]="deploymentSource"
+                  bindLabel="name" appendTo=".ng-select-anchor">
+                </mtx-select>
               </mat-form-field>
             </td>
           </ng-container>

@@ -4,7 +4,7 @@
   <div [formGroup]="form">
     <mat-form-field class="full-width">
       <mat-label>Device</mat-label>
-      <mtx-select formControlName="device_id" [items]="devices" bindLabel="label" bindValue="id" [searchable]="true"
+      <mtx-select formControlName="device_id" [senergyPagedSelect]="devicesSource" bindLabel="label" bindValue="id" [searchable]="true"
         appendTo=".ng-select-anchor" required></mtx-select>
       <mat-error senergyError label="Device"></mat-error>
     </mat-form-field>

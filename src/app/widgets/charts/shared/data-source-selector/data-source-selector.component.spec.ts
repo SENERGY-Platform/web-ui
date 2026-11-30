@@ -73,12 +73,18 @@ describe('DataSourceSelectorComponent', () => {
             outputs: [{ content_variable: { name: 'root', sub_content_variables: [{ name: 'temp', aspect_id: 'asp1', function_id: 'fn1' }] } }],
         }],
     });
-    const devicesRange = (from: number, to: number) => Array.from({ length: to - from }, (_, i) => device('urn:infai:ses:device:' + (from + i)));
     const field = (extra: Partial<ChartsExportVAxesModel>): ChartsExportVAxesModel =>
         ({ exportName: 'x', valueName: 'y', valueType: 'float', math: '', color: '', ...extra });
 
     function sourceControl(index: number) {
         return component.form.controls.exportsBySource.at(index);
+    }
+
+    /** The selects load their first page themselves; without a template the test plays that part. */
+    let offerPages = true;
+
+    function offer(...classes: string[]) {
+        classes.forEach(sourceClass => component.sourceConfig(sourceClass).page('', 100, 0).subscribe());
     }
 
     /** Creates the component; `before` runs between creation and the first change detection, the way an input binding would. */
@@ -89,9 +95,13 @@ describe('DataSourceSelectorComponent', () => {
         Object.assign(component, inputs);
         before?.();
         fixture.detectChanges();
+        if (offerPages) {
+            offer('Exports', 'Devices', 'Device Groups', 'Locations');
+        }
     }
 
     function configure(template: string | null) {
+        offerPages = template !== null;
         deviceTypeService = createSpyFromClass(DeviceTypeService);
         deviceTypeService.getDeviceType.and.returnValue(of(deviceType() as any));
         deviceTypeService.getValuePathsAndTypes.and.returnValue([{ path: 'temp', type: FLOAT }]);
@@ -101,6 +111,7 @@ describe('DataSourceSelectorComponent', () => {
         } as any));
         exportService = createSpyFromClass(ExportService);
         exportService.getExports.and.returnValue(of({ instances: [exportModel()] } as any));
+        exportService.getExport.and.returnValue(of(exportModel() as any));
         deviceInstancesService = createSpyFromClass(DeviceInstancesService);
         deviceInstancesService.getDeviceInstances.and.returnValue(of({ result: [device()], total: 1 } as any));
         deviceInstancesService.getDeviceInstance.and.returnValue(of(device() as any));
@@ -138,24 +149,33 @@ describe('DataSourceSelectorComponent', () => {
         beforeEach(() => configure(''));
 
         describe('initialisation', () => {
-            it('loads the first 30 of each enabled source and all functions, locations only on request', () => {
+            it('loads all functions at start and leaves the pages to the selects', () => {
+                offerPages = false;
                 create();
 
-                expect(exportService.getExports).toHaveBeenCalledOnceWith(true, undefined, 30, 0, 'name', 'asc', undefined, undefined);
-                expect(deviceInstancesService.getDeviceInstances).toHaveBeenCalledOnceWith({ limit: 30, offset: 0 });
-                expect(deviceGroupsService.getDeviceGroups).toHaveBeenCalledOnceWith('', 30, 0, 'name', 'asc', false);
                 expect(functionsService.getFunctions).toHaveBeenCalledOnceWith('', 9999, 0, 'name', 'asc');
-                expect(locationsService.getLocations).not.toHaveBeenCalled();
-            });
-
-            it('loads locations when showLocationsAsSource is set and skips disabled sources', () => {
-                create(undefined, { showLocationsAsSource: true, showExportsAsSource: false, showDevicesAsSource: false, showDeviceGroupsAsSource: false });
-
-                expect(locationsService.getLocations).toHaveBeenCalledOnceWith({ limit: 30, offset: 0 });
                 expect(exportService.getExports).not.toHaveBeenCalled();
                 expect(deviceInstancesService.getDeviceInstances).not.toHaveBeenCalled();
                 expect(deviceGroupsService.getDeviceGroups).not.toHaveBeenCalled();
-                expect(component.getExportOptions('Locations').length).toBe(1);
+                expect(locationsService.getLocations).not.toHaveBeenCalled();
+            });
+
+            it('refreshes the configured exports by id before the form is shown, one request each', () => {
+                offerPages = false;
+                const configured = { id: EXPORT_ID, name: 'Old', values: [] } as any;
+                exportService.getExport.and.returnValue(of(exportModel(EXPORT_ID, 'Renamed') as any));
+                create({ exports: [configured, device() as any] });
+
+                expect(exportService.getExport).toHaveBeenCalledOnceWith(EXPORT_ID);
+                expect(configured.name).toBe('Renamed');
+                expect(component.ready).toBeTrue();
+            });
+
+            it('does not look up exports when exports are not offered', () => {
+                offerPages = false;
+                create({ exports: [exportOption() as any] }, { showExportsAsSource: false });
+
+                expect(exportService.getExport).not.toHaveBeenCalled();
             });
 
             it('is waiting until the sources are loaded, then ready', () => {
@@ -181,20 +201,26 @@ describe('DataSourceSelectorComponent', () => {
 
             it('becomes ready even when loading fails', () => {
                 spyOn(console, 'log');
-                exportService.getExports.and.returnValue(throwError(() => new Error('boom')));
+                functionsService.getFunctions.and.returnValue(throwError(() => new Error('boom')));
                 create();
 
                 expect(component.ready).toBeTrue();
                 expect(component.waitingForDataSourceChange).toBeFalse();
             });
 
-            it('fills the offered options with unselected sources and sets display names', () => {
+            it('serves each class its own page with display names, and the same config object on every call', () => {
+                offerPages = false;
                 create();
+                const pages: any = {};
+                ['Exports', 'Devices', 'Device Groups', 'Locations'].forEach(c =>
+                    component.sourceConfig(c).page('', 100, 0).subscribe(p => pages[c] = p));
 
-                expect(component.getExportOptions('Exports')).toEqual([jasmine.objectContaining({ id: EXPORT_ID, name: 'Exp1', display_name: 'Exp1' })]);
-                expect(component.getExportOptions('Devices')).toEqual([jasmine.objectContaining({ id: DEVICE_ID, display_name: 'Dev1' })]);
-                expect(component.getExportOptions('Device Groups')).toEqual([jasmine.objectContaining({ id: GROUP_ID, display_name: 'Group1' })]);
-                expect(component.getExportOptions('Unknown')).toEqual([]);
+                expect(pages['Exports'].items).toEqual([jasmine.objectContaining({ id: EXPORT_ID, name: 'Exp1', display_name: 'Exp1' })]);
+                expect(pages['Devices'].items).toEqual([jasmine.objectContaining({ id: DEVICE_ID, display_name: 'Dev1' })]);
+                expect(pages['Device Groups'].items).toEqual([jasmine.objectContaining({ id: GROUP_ID, display_name: 'Group1' })]);
+                expect(pages['Locations'].items).toEqual([jasmine.objectContaining({ id: LOCATION_ID, display_name: 'Loc1' })]);
+                expect(component.sourceConfig('Devices')).toBe(component.sourceConfig('Devices'));
+                expect(component.sourceConfig('Devices')).not.toBe(component.sourceConfig('Exports'));
             });
 
             it('builds the form from the config', () => {
@@ -238,14 +264,14 @@ describe('DataSourceSelectorComponent', () => {
                 expect(component.form.controls.exports.value).toEqual(preselected as any);
             });
 
-            it('exposes the four source classes in a fixed order with their scroll defaults', () => {
+            it('exposes the four source classes in a fixed order', () => {
                 create();
 
                 expect(component.form.controls.exportsBySource.getRawValue()).toEqual([
-                    jasmine.objectContaining({ sourceClass: 'Devices', lastScrollStart: 0, lastScrollEnd: 30, lastSearch: '', lastOffset: 0 }),
-                    jasmine.objectContaining({ sourceClass: 'Device Groups' }),
-                    jasmine.objectContaining({ sourceClass: 'Exports' }),
-                    jasmine.objectContaining({ sourceClass: 'Locations' }),
+                    { sourceClass: 'Devices', sourceExports: [] },
+                    { sourceClass: 'Device Groups', sourceExports: [] },
+                    { sourceClass: 'Exports', sourceExports: [] },
+                    { sourceClass: 'Locations', sourceExports: [] },
                 ]);
             });
 
@@ -662,26 +688,30 @@ describe('DataSourceSelectorComponent', () => {
             });
         });
 
-        describe('loading and merging source options', () => {
-            it('getExports keeps the selected exports first on a first page and appends on later pages', () => {
-                create({ exports: [exportOption(EXPORT_ID, 'Selected') as any] });
-                sourceControl(EXPORTS).controls.sourceExports.setValue([EXPORT_ID]);
-                exportService.getExports.and.returnValue(of({ instances: [exportModel('urn:infai:ses:export:e2', 'Second')] } as any));
+        describe('source pages', () => {
+            const page = (sourceClass: string, search = '', limit = 100, offset = 0) => {
+                let result: any;
+                component.sourceConfig(sourceClass).page(search, limit, offset).subscribe(p => result = p);
+                return result;
+            };
 
-                component.getExports({ limit: 30, offset: 0 }).subscribe();
-                expect(component.getExportOptions('Exports').map(o => o.id)).toEqual([EXPORT_ID, 'urn:infai:ses:export:e2']);
+            it('exports: asks for the page with the search term, gives no total, and skips exports without id or name', () => {
+                create();
+                exportService.getExports.and.returnValue(of({ instances: [{ Name: 'no id' }, { ID: 'no-name' }, exportModel()] } as any));
 
-                exportService.getExports.and.returnValue(of({ instances: [exportModel('urn:infai:ses:export:e3', 'Third')] } as any));
-                component.getExports({ limit: 20, offset: 30 }).subscribe();
-                expect(component.getExportOptions('Exports').map(o => o.id)).toEqual([EXPORT_ID, 'urn:infai:ses:export:e2', 'urn:infai:ses:export:e3']);
+                const result = page('Exports', 'ex', 100, 200);
+
+                expect(result.items.map((o: any) => o.id)).toEqual([EXPORT_ID]);
+                expect(result.total).toBeUndefined();
+                expect(exportService.getExports).toHaveBeenCalledWith(true, 'ex', 100, 200, 'name', 'asc', undefined, undefined);
             });
 
-            it('getExports refreshes name and values of the exports in the config in place', () => {
+            it('exports: refreshes name and values of the exports in the config in place', () => {
                 const configured = { id: EXPORT_ID, name: 'Old', values: [], display_name: undefined } as any;
                 create({ exports: [configured] });
                 exportService.getExports.and.returnValue(of({ instances: [exportModel(EXPORT_ID, 'Renamed')] } as any));
 
-                component.getExports({ limit: 30, offset: 0 }).subscribe();
+                page('Exports');
 
                 expect(configured.name).toBe('Renamed');
                 expect(configured.values).toEqual(exportModel().Values as any);
@@ -689,59 +719,72 @@ describe('DataSourceSelectorComponent', () => {
                 expect(configured.display_name).toBe('Old');
             });
 
-            it('getExports keeps an existing display name of a configured export', () => {
+            it('exports: keeps an existing display name of a configured export', () => {
                 const configured = { id: EXPORT_ID, name: 'Old', values: [], display_name: 'Mine' } as any;
                 create({ exports: [configured] });
 
-                component.getExports({ limit: 30, offset: 0 }).subscribe();
+                page('Exports');
 
                 expect(configured.display_name).toBe('Mine');
             });
 
-            it('getExports skips exports without id or name', () => {
-                create();
-                exportService.getExports.and.returnValue(of({ instances: [{ Name: 'no id' }, { ID: 'no-name' }, exportModel()] } as any));
-
-                component.getExports({ limit: 30, offset: 0 }).subscribe();
-
-                expect(component.getExportOptions('Exports').map(o => o.id)).toEqual([EXPORT_ID]);
-            });
-
-            it('getExports logs and rethrows errors', () => {
+            it('exports: logs and rethrows errors', () => {
                 create();
                 const log = spyOn(console, 'log');
                 exportService.getExports.and.returnValue(throwError(() => new Error('boom')));
                 let error: unknown;
 
-                component.getExports({ limit: 30, offset: 0 }).subscribe({ error: e => error = e });
+                component.sourceConfig('Exports').page('', 100, 0).subscribe({ error: e => error = e });
 
                 expect(error).toEqual(new Error('boom'));
                 expect(log).toHaveBeenCalledWith('could not get exports');
             });
 
-            it('getDevices replaces the list on offset 0 and appends otherwise, passing the search text', () => {
+            it('exports by id: one request per id that is not known yet, failed ones are left out', () => {
                 create();
-                deviceInstancesService.getDeviceInstances.and.returnValue(of({ result: [device('urn:infai:ses:device:x')], total: 2 } as any));
+                exportService.getExport.calls.reset();
+                exportService.getExport.and.callFake(((id: string) => id === 'bad' ? throwError(() => new Error('x')) : of(exportModel(id, 'N-' + id))) as any);
+                let result: any[] = [];
 
-                component.getDevices({ limit: 30, offset: 0, searchText: 'x' }).subscribe();
-                expect(component.getExportOptions('Devices').map(o => o.id)).toEqual(['urn:infai:ses:device:x']);
-                expect(deviceInstancesService.getDeviceInstances).toHaveBeenCalledWith({ limit: 30, offset: 0, searchText: 'x' });
+                component.sourceConfig('Exports').byIds!([EXPORT_ID, 'urn:infai:ses:export:e5', 'bad']).subscribe(r => result = r);
 
-                deviceInstancesService.getDeviceInstances.and.returnValue(of({ result: [device('urn:infai:ses:device:y')], total: 2 } as any));
-                component.getDevices({ limit: 20, offset: 30 }).subscribe();
-                expect(component.getExportOptions('Devices').map(o => o.id)).toEqual(['urn:infai:ses:device:x', 'urn:infai:ses:device:y']);
+                // EXPORT_ID was delivered by the first page already
+                expect(exportService.getExport.calls.allArgs()).toEqual([['urn:infai:ses:export:e5'], ['bad']]);
+                expect(result.map(e => e.id)).toEqual([EXPORT_ID, 'urn:infai:ses:export:e5']);
             });
 
-            it('getDevices keeps the selected devices at the front of a first page', () => {
-                create({ exports: [device() as any] });
-                deviceInstancesService.getDeviceInstances.and.returnValue(of({ result: [device('urn:infai:ses:device:z')], total: 1 } as any));
+            it('devices: passes limit, offset and search and returns the total', () => {
+                create();
+                deviceInstancesService.getDeviceInstances.and.returnValue(of({ result: [device('urn:infai:ses:device:x')], total: 7 } as any));
 
-                component.getDevices({ limit: 30, offset: 0 }).subscribe();
+                const result = page('Devices', 'x', 100, 100);
 
-                expect(component.getExportOptions('Devices').map(o => o.id)).toEqual([DEVICE_ID, 'urn:infai:ses:device:z']);
+                expect(deviceInstancesService.getDeviceInstances).toHaveBeenCalledWith({ limit: 100, offset: 100, searchText: 'x' });
+                expect(result.items.map((o: any) => o.id)).toEqual(['urn:infai:ses:device:x']);
+                expect(result.total).toBe(7);
             });
 
-            it('getDeviceGroups keeps one single-aspect criterion per aspect and function and clears interaction and class', () => {
+            it('devices: an empty search sends no search text', () => {
+                create();
+                deviceInstancesService.getDeviceInstances.calls.reset();
+
+                page('Devices');
+
+                expect(deviceInstancesService.getDeviceInstances).toHaveBeenCalledOnceWith({ limit: 100, offset: 0, searchText: undefined });
+            });
+
+            it('devices by id: loads the selected devices by their ids', () => {
+                create();
+                deviceInstancesService.getDeviceListByIds.and.returnValue(of([device('urn:infai:ses:device:q') as any]));
+                let result: any[] = [];
+
+                component.sourceConfig('Devices').byIds!(['urn:infai:ses:device:q']).subscribe(r => result = r);
+
+                expect(deviceInstancesService.getDeviceListByIds).toHaveBeenCalledOnceWith(['urn:infai:ses:device:q']);
+                expect(result.map(d => d.id)).toEqual(['urn:infai:ses:device:q']);
+            });
+
+            it('device groups: keeps one single-aspect criterion per aspect and function and clears interaction and class', () => {
                 create();
                 deviceGroupsService.getDeviceGroups.and.returnValue(of({
                     result: [group(GROUP_ID, {
@@ -755,144 +798,83 @@ describe('DataSourceSelectorComponent', () => {
                     total: 1,
                 } as any));
 
-                component.getDeviceGroups({ limit: 30, offset: 0, search: 'g' }).subscribe();
+                const result = page('Device Groups', 'g', 100, 0);
 
-                const loaded = component.getExportOptions('Device Groups')[0] as any;
-                expect(loaded.criteria).toEqual([
+                expect(result.items[0].criteria).toEqual([
                     { function_id: 'f1', aspect_id: 'a1', device_class_id: '', interaction: '' },
                     { function_id: 'f2', aspect_id: 'a1', device_class_id: '', interaction: '' },
                 ]);
-                expect(deviceGroupsService.getDeviceGroups).toHaveBeenCalledWith('g', 30, 0, 'name', 'asc', false);
+                expect(result.total).toBe(1);
+                expect(deviceGroupsService.getDeviceGroups).toHaveBeenCalledWith('g', 100, 0, 'name', 'asc', false);
             });
 
-            it('getDeviceGroups gives a group without criteria an empty list', () => {
+            it('device groups: a group without criteria gets an empty list', () => {
                 create();
                 deviceGroupsService.getDeviceGroups.and.returnValue(of({ result: [{ id: GROUP_ID, name: 'Bare' }], total: 1 } as any));
 
-                component.getDeviceGroups({ limit: 30, offset: 0 }).subscribe();
-
-                expect((component.getExportOptions('Device Groups')[0] as any).criteria).toEqual([]);
+                expect(page('Device Groups').items[0].criteria).toEqual([]);
             });
 
-            it('getLocations loads and merges like the others', () => {
-                create({ exports: [location() as any] }, { showLocationsAsSource: true });
+            it('device groups by id: loads by ids and reduces the criteria like a page does', () => {
+                create();
+                deviceGroupsService.getDeviceGroupListByIds.and.returnValue(of([group('urn:infai:ses:device-group:g9')] as any));
+                let result: any[] = [];
+
+                component.sourceConfig('Device Groups').byIds!(['urn:infai:ses:device-group:g9']).subscribe(r => result = r);
+
+                expect(deviceGroupsService.getDeviceGroupListByIds).toHaveBeenCalledOnceWith(['urn:infai:ses:device-group:g9'], false);
+                expect(result[0].criteria).toEqual([{ function_id: 'f1', aspect_id: 'a1', device_class_id: '', interaction: '' }]);
+            });
+
+            it('locations: passes search, limit and offset and returns the total', () => {
+                create();
                 locationsService.getLocations.and.returnValue(of({ result: [location('urn:infai:ses:location:l2', { name: 'Two' })], total: 2 } as any));
 
-                component.getLocations({ limit: 30, offset: 0, search: 's' }).subscribe();
+                const result = page('Locations', 's', 100, 100);
 
-                expect(component.getExportOptions('Locations').map(o => o.id)).toEqual([LOCATION_ID, 'urn:infai:ses:location:l2']);
-                expect(locationsService.getLocations).toHaveBeenCalledWith({ limit: 30, offset: 0, search: 's' });
+                expect(locationsService.getLocations).toHaveBeenCalledWith({ search: 's', limit: 100, offset: 100 });
+                expect(result.items.map((o: any) => o.id)).toEqual(['urn:infai:ses:location:l2']);
+                expect(result.total).toBe(2);
             });
 
-            it('loadDataSourceOptions dispatches by class and rejects an unknown one', () => {
+            it('locations by id: loads by ids with a limit that covers them', () => {
+                create();
+                locationsService.getLocations.and.returnValue(of({ result: [location('urn:infai:ses:location:l3')], total: 1 } as any));
+                let result: any[] = [];
+
+                component.sourceConfig('Locations').byIds!(['urn:infai:ses:location:l3', 'urn:infai:ses:location:l4']).subscribe(r => result = r);
+
+                expect(locationsService.getLocations).toHaveBeenCalledWith({ ids: ['urn:infai:ses:location:l3', 'urn:infai:ses:location:l4'], limit: 2, offset: 0 });
+                expect(result.map(l => l.id)).toEqual(['urn:infai:ses:location:l3']);
+            });
+
+            it('an unknown class has a source that fails instead of loading something', () => {
                 create();
                 let error: unknown;
-                component.loadDataSourceOptions('Nope', 30, 0).subscribe({ error: e => error = e });
+
+                component.sourceConfig('Nope').page('', 100, 0).subscribe({ error: e => error = e });
 
                 expect(error).toEqual(new Error('No valid DataSourceClass'));
             });
-        });
 
-        describe('scrolling, search and close', () => {
-            const manyDevices = () => deviceInstancesService.getDeviceInstances.and.callFake(((req: { limit: number; offset: number }) =>
-                of({ result: devicesRange(req.offset, Math.min(req.offset + req.limit, 80)), total: 80 })) as any);
-            const deviceCalls = () => deviceInstancesService.getDeviceInstances.calls.allArgs().map(a => [a[0].limit, a[0].offset, a[0].searchText]);
+            it('resolves a selected id to the configured object first, then to what a page delivered', () => {
+                const configured = exportOption(EXPORT_ID, 'Selected');
+                create({ exports: [configured as any] });
 
-            it('loads the next 20 once the scroll reaches the last 20 loaded items', () => {
-                manyDevices();
-                create();
-                deviceInstancesService.getDeviceInstances.calls.reset();
+                sourceControl(EXPORTS).controls.sourceExports.setValue([EXPORT_ID]);
 
-                component.onSelectScroll({ start: 0, end: 5 }, sourceControl(DEVICES));
-                expect(deviceCalls()).toEqual([]);
+                expect(component.selectedExportsBySource.get('Exports')![0]).toBe(configured as any);
 
-                component.onSelectScroll({ start: 15, end: 25 }, sourceControl(DEVICES));
-
-                expect(deviceCalls()).toEqual([[20, 30, '']]);
-                expect(component.getExportOptions('Devices').length).toBe(50);
-                expect(sourceControl(DEVICES).getRawValue()).toEqual(jasmine.objectContaining({ lastScrollStart: 15, lastScrollEnd: 25 }));
-                expect(component.loadingDataSource).toBeFalse();
+                sourceControl(DEVICES).controls.sourceExports.setValue([DEVICE_ID]);
+                expect(component.selectedExportsBySource.get('Devices')![0]).toEqual(jasmine.objectContaining({ id: DEVICE_ID }));
             });
 
-            it('ignores a repeated scroll position and scrolls while a load is running', () => {
-                manyDevices();
+            it('leaves an id out of the selection that no page and no selection knows', () => {
                 create();
-                const pending = new Subject<any>();
-                deviceInstancesService.getDeviceInstances.calls.reset();
-                deviceInstancesService.getDeviceInstances.and.returnValue(pending);
 
-                component.onSelectScroll({ start: 15, end: 25 }, sourceControl(DEVICES));
-                expect(component.loadingDataSource).toBeTrue();
-                component.onSelectScroll({ start: 16, end: 26 }, sourceControl(DEVICES));
-                expect(deviceInstancesService.getDeviceInstances).toHaveBeenCalledTimes(1);
+                sourceControl(DEVICES).controls.sourceExports.setValue(['urn:infai:ses:device:unknown']);
 
-                pending.next({ result: [], total: 0 });
-                expect(component.loadingDataSource).toBeFalse();
-                component.onSelectScroll({ start: 15, end: 25 }, sourceControl(DEVICES));
-                expect(deviceInstancesService.getDeviceInstances).toHaveBeenCalledTimes(1);
-            });
-
-            it('resets the loading flag when loading more fails', () => {
-                create();
-                spyOn(console, 'log');
-                deviceInstancesService.getDeviceInstances.and.returnValue(throwError(() => new Error('boom')));
-
-                component.onSelectScrollEnd(sourceControl(DEVICES));
-
-                expect(component.loadingDataSource).toBeFalse();
-            });
-
-            it('onSelectScrollEnd loads the next batch behind the loaded items with the last search term', () => {
-                manyDevices();
-                create();
-                sourceControl(DEVICES).patchValue({ lastSearch: 'abc' });
-                deviceInstancesService.getDeviceInstances.calls.reset();
-
-                component.onSelectScrollEnd(sourceControl(DEVICES));
-
-                expect(deviceCalls()).toEqual([[20, 30, 'abc']]);
-                expect(sourceControl(DEVICES).getRawValue()).toEqual(jasmine.objectContaining({ lastScrollStart: 30, lastScrollEnd: 50 }));
-            });
-
-            it('searches after a 250 ms pause with only the last term and resets the scroll state', fakeAsync(() => {
-                manyDevices();
-                create();
-                deviceInstancesService.getDeviceInstances.calls.reset();
-
-                component.onSelectSearch({ term: 'a', items: [] }, sourceControl(DEVICES));
-                tick(100);
-                component.onSelectSearch({ term: 'ab', items: [] }, sourceControl(DEVICES));
-                tick(249);
-                expect(deviceCalls()).toEqual([]);
-                tick(1);
-
-                expect(deviceCalls()).toEqual([[30, 0, 'ab']]);
-                expect(sourceControl(DEVICES).getRawValue()).toEqual(jasmine.objectContaining({
-                    lastScrollStart: 0, lastScrollEnd: 10, lastSearch: 'ab', lastOffset: 0,
-                }));
-            }));
-
-            it('reloads the first page without a search term when the select closes', () => {
-                manyDevices();
-                create();
-                sourceControl(DEVICES).patchValue({ lastSearch: 'abc' });
-                deviceInstancesService.getDeviceInstances.calls.reset();
-
-                component.onSelectClose(sourceControl(DEVICES));
-
-                expect(deviceCalls()).toEqual([[30, 0, '']]);
-                expect(sourceControl(DEVICES).getRawValue()).toEqual(jasmine.objectContaining({ lastSearch: '', lastScrollEnd: 10 }));
-            });
-
-            it('keeps the selected devices at the front when the first page is reloaded', () => {
-                manyDevices();
-                create({ exports: [device('urn:infai:ses:device:99') as any] });
-
-                component.onSelectClose(sourceControl(DEVICES));
-
-                const ids = component.getExportOptions('Devices').map(o => o.id);
-                expect(ids[0]).toBe('urn:infai:ses:device:99');
-                expect(ids.length).toBe(31);
+                expect(component.selectedExportsBySource.get('Devices')).toEqual([]);
             });
         });
 
@@ -1007,6 +989,8 @@ describe('DataSourceSelectorComponent', () => {
             const fieldsHeading = () => fixture.nativeElement.querySelector('span[hidden]');
             expect(fieldsHeading()).not.toBeNull();
 
+            component.form.controls.dataSourceClasses.setValue(['Exports']);
+            fixture.detectChanges();
             sourceControl(EXPORTS).controls.sourceExports.setValue([EXPORT_ID]);
             fixture.detectChanges();
 
@@ -1018,6 +1002,8 @@ describe('DataSourceSelectorComponent', () => {
             const deviceType$ = new Subject<any>();
             deviceTypeService.getDeviceType.and.returnValue(deviceType$);
 
+            component.form.controls.dataSourceClasses.setValue(['Devices']);
+            fixture.detectChanges();
             sourceControl(DEVICES).controls.sourceExports.setValue([DEVICE_ID]);
             fixture.detectChanges();
             expect(spinners()).toBe(1);
@@ -1053,6 +1039,18 @@ describe('DataSourceSelectorComponent', () => {
 
             expect(inputs()).toContain('start');
             expect(inputs()).toContain('end');
+        });
+
+        it('loads the page of a class only once the class is chosen', () => {
+            create();
+            expect(deviceInstancesService.getDeviceInstances).not.toHaveBeenCalled();
+            expect(exportService.getExports).not.toHaveBeenCalled();
+
+            component.form.controls.dataSourceClasses.setValue(['Devices']);
+            fixture.detectChanges();
+
+            expect(deviceInstancesService.getDeviceInstances).toHaveBeenCalledOnceWith({ limit: 100, offset: 0, searchText: undefined });
+            expect(exportService.getExports).not.toHaveBeenCalled();
         });
 
         it('hides the exports select of a class that is not chosen visually but keeps it in the DOM', () => {

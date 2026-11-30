@@ -31,7 +31,7 @@
         @if (userHasUpdatePropertiesAuthorization) {
           <mat-form-field class="full-width">
             <mat-label>Export</mat-label>
-            <mtx-select type="text" matInput placeholder="Export" formControlName="export" [items]="exports"
+            <mtx-select type="text" matInput placeholder="Export" formControlName="export" [senergyPagedSelect]="exportSource"
               bindLabel="name" required appendTo=".ng-select-anchor">
             </mtx-select>
             <mat-error senergyError label="Export"></mat-error>

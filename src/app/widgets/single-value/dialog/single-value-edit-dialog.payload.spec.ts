@@ -151,8 +151,8 @@ describe('SingleValueEditDialogComponent saved widget', () => {
     it('sends a newly picked export with its database and the chosen value', () => {
         open({ sourceType: 'export' });
 
-        component.form.patchValue({ measurement: component.exports[1] });
-        component.form.patchValue({ vAxis: component.exports[1].values[0], vAxisLabel: 'm3/h', type: 'Number', format: '1.0-2' });
+        component.form.patchValue({ measurement: { id: 'export-2', name: 'Heat pump', values: EXPORTS[1].Values, exportDatabaseId: 'db-2' } });
+        component.form.patchValue({ vAxis: EXPORTS[1].Values[0], vAxisLabel: 'm3/h', type: 'Number', format: '1.0-2' });
         component.save();
 
         expect(sent()).toEqual(jasmine.objectContaining({

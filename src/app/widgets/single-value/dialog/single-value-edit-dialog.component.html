@@ -43,12 +43,12 @@
             @if (dataSourceSelectionReady) {
               @if (form.get('sourceType')?.value === 'device') {
                 <div>
-                  @if (devices.length > 0) {
+                  @if (hasDevices) {
                     <span>
                       <div>
                         <mat-form-field>
                           <mat-label>Device</mat-label>
-                          <mtx-select placeholder="Choose Device" [items]="devices" formControlName="device"
+                          <mtx-select placeholder="Choose Device" [senergyPagedSelect]="deviceSource" formControlName="device"
                             bindLabel="display_name" [compareWith]="compareIds" appendTo=".ng-select-anchor">
                           </mtx-select>
                           <mat-error senergyError label="Device"></mat-error>
@@ -67,7 +67,7 @@
                       }
                     </span>
                   }
-                  @if (devices.length === 0) {
+                  @if (!hasDevices) {
                     <span>
                       No devices found.
                     </span>
@@ -76,12 +76,12 @@
               }
               @if (form.get('sourceType')?.value === 'export') {
                 <div>
-                  @if (exports.length > 0) {
+                  @if (hasExports) {
                     <span>
                       <div>
                         <mat-form-field>
                           <mat-label>Export</mat-label>
-                          <mtx-select placeholder="Choose Export" [items]="exports" formControlName="measurement"
+                          <mtx-select placeholder="Choose Export" [senergyPagedSelect]="exportSource" formControlName="measurement"
                             bindLabel="name" [compareWith]="compareIds" appendTo=".ng-select-anchor">
                           </mtx-select>
                           <mat-error senergyError label="Export"></mat-error>
@@ -89,7 +89,7 @@
                       </div>
                     </span>
                   }
-                  @if (exports.length === 0) {
+                  @if (!hasExports) {
                     <span>
                       No exports found.
                     </span>
@@ -98,12 +98,12 @@
               }
               @if (form.get('sourceType')?.value === 'deviceGroup') {
                 <div>
-                  @if (deviceGroups.length > 0) {
+                  @if (hasDeviceGroups) {
                     <span>
                       <div>
                         <mat-form-field>
                           <mat-label>Device Group</mat-label>
-                          <mtx-select placeholder="Choose Device Group" [items]="deviceGroups"
+                          <mtx-select placeholder="Choose Device Group" [senergyPagedSelect]="deviceGroupSource"
                             formControlName="deviceGroupId" bindLabel="name" bindValue="id"
                             appendTo=".ng-select-anchor">
                           </mtx-select>
@@ -127,7 +127,7 @@
                       }
                     </span>
                   }
-                  @if (deviceGroups.length === 0) {
+                  @if (!hasDeviceGroups) {
                     <span>
                       No device groups found.
                     </span>
@@ -139,7 +139,7 @@
                 </mat-spinner>
               }
               @if (dataSourceFieldsReady) {
-                @if (form.get('sourceType')?.value === 'export' && exports.length > 0) {
+                @if (form.get('sourceType')?.value === 'export' && hasExports) {
                   <div>
                     <mat-form-field>
                       <mat-label>Value</mat-label>
@@ -150,7 +150,7 @@
                     </mat-form-field>
                   </div>
                 }
-                @if (form.get('sourceType')?.value === 'device'  && devices.length > 0) {
+                @if (form.get('sourceType')?.value === 'device'  && hasDevices) {
                   <div>
                     <mat-form-field>
                       <mat-label>Value</mat-label>
@@ -169,7 +169,7 @@
                       <mat-error senergyError label="Unit"></mat-error>
                     </mat-form-field>
                   }
-                  @if (form.get('sourceType')?.value === 'deviceGroup' && deviceGroups.length > 0) {
+                  @if (form.get('sourceType')?.value === 'deviceGroup' && hasDeviceGroups) {
                     <mat-form-field>
                       <mat-label>Unit</mat-label>
                       <mtx-select placeholder="Choose Unit" formControlName="vAxisLabel"

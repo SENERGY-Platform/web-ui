@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, inject } from '@angular/core';
 import { catchError, defaultIfEmpty, forkJoin, map, Observable, of, switchMap, throwError } from 'rxjs';
-import _ from 'lodash';
+import { PagedSelectConfig } from 'src/app/core/components/paged-select/paged-select.directive';
 import { DeviceGroupCriteriaModel, DeviceGroupDisplayModel } from 'src/app/modules/devices/device-groups/shared/device-groups.model';
 import { DeviceInstanceModel } from 'src/app/modules/devices/device-instances/shared/device-instances.model';
-import { ExportModel, ExportResponseModel, ExportValueModel } from 'src/app/modules/exports/shared/export.model';
+import { ExportModel, ExportValueModel } from 'src/app/modules/exports/shared/export.model';
 import { ConceptsCharacteristicsModel } from 'src/app/modules/metadata/concepts/shared/concepts-characteristics.model';
 import { ConceptsService } from 'src/app/modules/metadata/concepts/shared/concepts.service';
 import { contentVariableAspectIds, criteriaAspectIds, deprecatedAspectAlias, DeviceTypeAspectModel, DeviceTypeContentVariableModel, DeviceTypeDeviceClassModel, DeviceTypeFunctionModel, DeviceTypeModel } from 'src/app/modules/metadata/device-types-overview/shared/device-type.model';
@@ -35,6 +35,20 @@ import type { DataSourceConfig } from './data-source-selector.component';
 
 export interface ChartsExportVAxesModelWithGroup extends ChartsExportVAxesModel {
     group?: string;
+}
+
+type DataSourceItem = ChartsExportMeasurementDisplayModel | DeviceInstanceModel | DeviceGroupDisplayModel | LocationDisplayModel;
+
+/** The data source class an id belongs to. */
+export function sourceClassFromId(id: string): string {
+    if (id.includes('device-group')) {
+        return 'Device Groups';
+    } else if (id.includes('device')) {
+        return 'Devices';
+    } else if (id.includes('location')) {
+        return 'Locations';
+    }
+    return 'Exports';
 }
 
 export interface DataSourceFlags {
@@ -64,20 +78,12 @@ export class DataSourceOptionsService {
     deviceClasses: DeviceTypeDeviceClassModel[] = [];
     concepts: Map<string, ConceptsCharacteristicsModel | null> = new Map();
 
-    // Replaced, not mutated, on every change so the signal notifies the open select lists.
-    private readonly optionsBySource = signal<Map<string, ChartsExportMeasurementDisplayModel[] | DeviceInstanceModel[] | DeviceGroupDisplayModel[] | LocationDisplayModel[]>>(new Map());
-    selectedExportsBySource: Map<string, ChartsExportMeasurementDisplayModel[] | DeviceInstanceModel[] | DeviceGroupDisplayModel[] | LocationDisplayModel[]> = new Map();
+    selectedExportsBySource: Map<string, DataSourceItem[]> = new Map();
 
-    scrollDynInitLimit = 30;    // number of items that each data source is initialized with
-    scrollDynReloadLimit = 20;  // number of items that get additionally loaded whenever scrolled
-
-    get dataSourceOptions() {
-        return this.optionsBySource();
-    }
-
-    private setOptions(sourceClass: string, options: ChartsExportMeasurementDisplayModel[] | DeviceInstanceModel[] | DeviceGroupDisplayModel[] | LocationDisplayModel[]) {
-        this.optionsBySource.update(current => new Map(current).set(sourceClass, options));
-    }
+    /** One config per source class, always the same object: the select reloads when its config changes. */
+    private readonly sourceConfigs = new Map<string, PagedSelectConfig<any>>();
+    /** Items the selects delivered so far, by class and id; resolves a selected id to its item. */
+    private readonly knownBySource = new Map<string, Map<string, DataSourceItem>>();
 
     private updateExportFields(selectedElement: ChartsExportMeasurementDisplayModel) {
         const deviceFields: ChartsExportVAxesModel[] = [];
@@ -355,49 +361,94 @@ export class DataSourceOptionsService {
         };
     }
 
-    getExports(request: { search?: string, limit?: number, offset?: number }) {
+    /** Page source of the select of a data source class. */
+    sourceConfig(sourceClass: string): PagedSelectConfig<any> {
+        let config = this.sourceConfigs.get(sourceClass);
+        if (config === undefined) {
+            config = this.createSourceConfig(sourceClass);
+            this.sourceConfigs.set(sourceClass, config);
+        }
+        return config;
+    }
+
+    private createSourceConfig(sourceClass: string): PagedSelectConfig<any> {
+        switch (sourceClass) {
+            case 'Exports':
+                return {
+                    page: (search, limit, offset) => this.getExports(search, limit, offset),
+                    byIds: ids => this.getExportsByIds(ids),
+                };
+            case 'Devices':
+                return {
+                    page: (search, limit, offset) => this.getDevices(search, limit, offset),
+                    byIds: ids => this.deviceInstancesService.getDeviceListByIds(ids).pipe(
+                        map(devices => this.remember(sourceClass, devices))),
+                };
+            case 'Device Groups':
+                return {
+                    page: (search, limit, offset) => this.getDeviceGroups(search, limit, offset),
+                    byIds: ids => this.deviceGroupsService.getDeviceGroupListByIds(ids, false).pipe(
+                        map(groups => this.remember(sourceClass, this.prepareDeviceGroups(groups)))),
+                };
+            case 'Locations':
+                return {
+                    page: (search, limit, offset) => this.getLocations(search, limit, offset),
+                    byIds: ids => this.locationsService.getLocations({ ids, limit: ids.length, offset: 0 }).pipe(
+                        map(locations => this.remember(sourceClass, locations.result))),
+                };
+        }
+        return { page: () => throwError(() => new Error('No valid DataSourceClass')) };
+    }
+
+    /** Gives the items a display name and keeps them for getExportById. */
+    private remember<T extends DataSourceItem>(sourceClass: string, items: T[]): T[] {
+        let known = this.knownBySource.get(sourceClass);
+        if (known === undefined) {
+            known = new Map();
+            this.knownBySource.set(sourceClass, known);
+        }
+        items.forEach(item => {
+            this.setDisplayName(item);
+            if (!known.has(item.id)) {
+                known.set(item.id, item);
+            }
+        });
+        return items;
+    }
+
+    private toExportDisplayModels(exports: ExportModel[]): ChartsExportMeasurementDisplayModel[] {
+        const exportList: ChartsExportMeasurementDisplayModel[] = [];
+        exports.forEach((exportModel: ExportModel) => {
+            if (exportModel.ID !== undefined && exportModel.Name !== undefined) {
+                exportList.push({
+                    id: exportModel.ID,
+                    name: exportModel.Name,
+                    values: exportModel.Values,
+                    exportDatabaseId: exportModel.ExportDatabaseID,
+                    display_name: exportModel.Name
+                });
+            }
+        });
+        // exports values or names might have changed
+        this.dataSourceConfig()?.exports?.forEach((selected) => {
+            const latestExisting = exports.find((existing) => existing.ID === (selected as ChartsExportMeasurementDisplayModel).id);
+            if (latestExisting !== undefined && latestExisting.Name !== undefined && latestExisting.ID !== undefined) {
+                // the display name comes from the name the config carried, as when the config's objects were the select's options
+                this.setDisplayName(selected);
+                (selected as ChartsExportMeasurementDisplayModel).values = latestExisting.Values;
+                (selected as ChartsExportMeasurementDisplayModel).name = latestExisting.Name;
+                selected.display_name = selected.display_name ? selected.display_name : (selected as ChartsExportMeasurementDisplayModel).name;
+            }
+        });
+        return this.remember('Exports', exportList);
+    }
+
+    getExports(search: string, limit: number, offset: number) {
         return this.exportService.getExports(
-            true, request.search, request.limit, request.offset, 'name', 'asc', undefined, undefined).pipe(
-                map((exports: ExportResponseModel | null) => {
-                    if (exports !== null) {
-                        const exportList: ChartsExportMeasurementDisplayModel[] = [];
-                        exports.instances?.forEach((exportModel: ExportModel) => {
-                            if (exportModel.ID !== undefined && exportModel.Name !== undefined) {
-                                exportList.push({
-                                    id: exportModel.ID,
-                                    name: exportModel.Name,
-                                    values: exportModel.Values,
-                                    exportDatabaseId: exportModel.ExportDatabaseID,
-                                    display_name: exportModel.Name
-                                });
-                            }
-                        });
-
-                        let newOptions: any[];
-                        if (request.offset === 0) {
-                            const selectedOnes = this.selectedExportsBySource.get('Exports') as ChartsExportMeasurementDisplayModel[] || [];
-                            newOptions = _.unionBy(selectedOnes, exportList, 'id');
-                        } else {
-                            const current = this.dataSourceOptions.get('Exports') as ChartsExportMeasurementDisplayModel[] || [];
-                            newOptions = _.unionBy(current, exportList, 'id');
-
-                        }
-                        newOptions = newOptions.map(value => this.setDisplayName(value) as ChartsExportMeasurementDisplayModel);
-                        this.setOptions('Exports', newOptions);
-
-                        const configExports = this.dataSourceConfig()?.exports;
-                        if (configExports != null) {
-                            // exports values or names might have changed
-                            configExports.forEach((selected) => {
-                                const latestExisting = exports.instances?.find((existing) => existing.ID === (selected as ChartsExportMeasurementDisplayModel).id);
-                                if (latestExisting !== undefined && latestExisting.Name !== undefined && latestExisting.ID !== undefined) {
-                                    (selected as ChartsExportMeasurementDisplayModel).values = latestExisting.Values;
-                                    (selected as ChartsExportMeasurementDisplayModel).name = latestExisting.Name;
-                                    selected.display_name = selected.display_name ? selected.display_name : (selected as ChartsExportMeasurementDisplayModel).name;
-                                }
-                            });
-                        }
-                    }
+            true, search || undefined, limit, offset, 'name', 'asc', undefined, undefined).pipe(
+                map((exports) => {
+                    const instances = exports?.instances || [];
+                    return { items: this.toExportDisplayModels(instances), received: instances.length };
                 }),
                 catchError(err => {
                     console.log('could not get exports');
@@ -407,21 +458,22 @@ export class DataSourceOptionsService {
             );
     }
 
-    getDevices(request: { limit: number, offset: number, searchText?: string }) {
-        return this.deviceInstancesService.getDeviceInstances(request).pipe(
-            map(devices => {
-                const newResults: DeviceInstanceModel[] = devices.result;
-                let newOptions: any[];
-                if (request.offset === 0) {  // create new item list
-                    const selectedOnes = this.selectedExportsBySource.get('Devices') as DeviceInstanceModel[] || [];
-                    newOptions = _.unionBy(selectedOnes, newResults, 'id');
-                } else {                    // append newly loaded items
-                    const current = this.dataSourceOptions.get('Devices') as DeviceInstanceModel[] || [];
-                    newOptions = _.unionBy(current, newResults, 'id');
-                }
-                newOptions = newOptions.map(value => this.setDisplayName(value) as DeviceGroupDisplayModel);
-                this.setOptions('Devices', newOptions);
-            }),
+    /** The export service has no list by ids: one request per export, failed ones are left out. */
+    getExportsByIds(ids: string[]): Observable<ChartsExportMeasurementDisplayModel[]> {
+        const known = this.knownBySource.get('Exports');
+        const cached = ids.map(id => known?.get(id)).filter((e): e is ChartsExportMeasurementDisplayModel => e !== undefined);
+        const missing = ids.filter(id => !known?.has(id));
+        if (missing.length === 0) {
+            return of(cached);
+        }
+        return forkJoin(missing.map(id => this.exportService.getExport(id).pipe(catchError(() => of(null))))).pipe(
+            map(exports => [...cached, ...this.toExportDisplayModels(exports.filter((e): e is ExportModel => !!e && !Array.isArray(e)))])
+        );
+    }
+
+    getDevices(search: string, limit: number, offset: number) {
+        return this.deviceInstancesService.getDeviceInstances({ limit, offset, searchText: search || undefined }).pipe(
+            map(devices => ({ items: this.remember('Devices', devices.result), total: devices.total })),
             catchError(err => {
                 console.log('could not get devices');
                 console.log(err);
@@ -430,39 +482,12 @@ export class DataSourceOptionsService {
         );
     }
 
-    getDeviceGroups(request: { search?: string, limit: number, offset: number }) {
-        return this.deviceGroupsService.getDeviceGroups(request.search || '', request.limit, request.offset, 'name', 'asc', false).pipe(
-            map(deviceGroupsResult => {
-                const deviceGroups = deviceGroupsResult.result;
-                deviceGroups.forEach(dg => {
-                    const criteria: DeviceGroupCriteriaModel[] = [];
-                    dg.criteria
-                        // this widget offers single-aspect choices only; the backend also generates one
-                        // criterion per single aspect (with ancestors), so no aspect is lost by dropping these
-                        ?.filter(c => criteriaAspectIds(c).length <= 1)
-                        .forEach(c => {
-                            if (criteria.findIndex(c2 => c.aspect_id === c2.aspect_id && c.function_id === c2.function_id) === -1) {
-                                // filters interaction and device class, irrelevant for widget
-                                c.interaction = '';
-                                c.device_class_id = '';
-                                criteria.push(c);
-                            }
-                        });
-                    dg.criteria = criteria;
-                });
-
-                const newResults: DeviceGroupDisplayModel[] = deviceGroups;
-                let newOptions: any[];
-                if (request.offset === 0) {  // create new item list
-                    const selectedOnes = this.selectedExportsBySource.get('Device Groups') as DeviceGroupDisplayModel[] || [];
-                    newOptions = _.unionBy(selectedOnes, newResults, 'id');
-                } else {                    // append newly loaded items
-                    const current = this.dataSourceOptions.get('Device Groups') as DeviceGroupDisplayModel[] || [];
-                    newOptions = _.unionBy(current, newResults, 'id');
-                }
-                newOptions = newOptions.map(value => this.setDisplayName(value) as DeviceGroupDisplayModel);
-                this.setOptions('Device Groups', newOptions);
-            }),
+    getDeviceGroups(search: string, limit: number, offset: number) {
+        return this.deviceGroupsService.getDeviceGroups(search, limit, offset, 'name', 'asc', false).pipe(
+            map(deviceGroupsResult => ({
+                items: this.remember('Device Groups', this.prepareDeviceGroups(deviceGroupsResult.result)),
+                total: deviceGroupsResult.total,
+            })),
             catchError(err => {
                 console.log('could not get device group');
                 console.log(err);
@@ -471,46 +496,46 @@ export class DataSourceOptionsService {
         );
     }
 
-    getLocations(request: { search?: string, limit: number, offset: number }): Observable<unknown> {
-        return this.locationsService.getLocations(request).pipe(
-            map(locations => {
-                const newResults: LocationDisplayModel[] = locations.result;
-                let newOptions: any[];
+    private prepareDeviceGroups(deviceGroups: DeviceGroupDisplayModel[]): DeviceGroupDisplayModel[] {
+        deviceGroups.forEach(dg => {
+            const criteria: DeviceGroupCriteriaModel[] = [];
+            dg.criteria
+                // this widget offers single-aspect choices only; the backend also generates one
+                // criterion per single aspect (with ancestors), so no aspect is lost by dropping these
+                ?.filter(c => criteriaAspectIds(c).length <= 1)
+                .forEach(c => {
+                    if (criteria.findIndex(c2 => c.aspect_id === c2.aspect_id && c.function_id === c2.function_id) === -1) {
+                        // filters interaction and device class, irrelevant for widget
+                        c.interaction = '';
+                        c.device_class_id = '';
+                        criteria.push(c);
+                    }
+                });
+            dg.criteria = criteria;
+        });
+        return deviceGroups;
+    }
 
-                if (request.offset === 0) {  // create new item list
-                    const selectedOnes = this.selectedExportsBySource.get('Locations') as LocationDisplayModel[] || [];
-                    newOptions = _.unionBy(selectedOnes, newResults, 'id');
-                } else {                    // append newly loaded items
-                    const current = this.dataSourceOptions.get('Locations') as LocationDisplayModel[] || [];
-                    newOptions = _.unionBy(current, newResults, 'id');
-                }
-                newOptions = newOptions.map(value => this.setDisplayName(value) as LocationDisplayModel);
-                this.setOptions('Locations', newOptions);
-            }));
+    getLocations(search: string, limit: number, offset: number) {
+        return this.locationsService.getLocations({ search: search || undefined, limit, offset }).pipe(
+            map(locations => ({ items: this.remember('Locations', locations.result), total: locations.total })));
     }
 
     setupDataSources(flags: DataSourceFlags): Observable<any> {
         const obs: Observable<any>[] = [];
 
         if (flags.showExportsAsSource) {
-            obs.push(this.getExports({ limit: this.scrollDynInitLimit, offset: 0 }));
-        }
-        if (flags.showDevicesAsSource) {
-            obs.push(this.getDevices({ limit: this.scrollDynInitLimit, offset: 0 }));
-        }
-        if (flags.showDeviceGroupsAsSource) {
-            obs.push(this.getDeviceGroups({ limit: this.scrollDynInitLimit, offset: 0 }));
-        }
-        if (flags.showLocationsAsSource) {
-            obs.push(this.getLocations({ limit: this.scrollDynInitLimit, offset: 0 }));
+            // the selects load their pages themselves; the configured exports are refreshed here, because the
+            // field options are built from them before the form is shown
+            const configured = (this.dataSourceConfig()?.exports || []).map(e => e.id).filter(id => sourceClassFromId(id) === 'Exports');
+            if (configured.length > 0) {
+                obs.push(this.getExportsByIds(configured).pipe(catchError(() => of([]))));
+            }
         }
 
         obs.push(this.functionsService.getFunctions('', 9999, 0, 'name', 'asc').pipe(map(functions => this.functions = functions.result)));
 
-        if (obs.length === 0) {
-            obs.push(of(true));
-        }
-        return forkJoin(obs).pipe(defaultIfEmpty(true)); // in case no data sources are selected
+        return forkJoin(obs).pipe(defaultIfEmpty(true));
     }
 
     loadFieldOptions(selectedExports: (ChartsExportMeasurementDisplayModel | DeviceInstanceModel | DeviceGroupDisplayModel | LocationDisplayModel)[]) {
@@ -553,37 +578,11 @@ export class DataSourceOptionsService {
         return dataSource;
     }
 
-    getExportOptions(sourceClass: string): any[] {
-        const exportOptions = this.dataSourceOptions.get(sourceClass);
-        if (exportOptions === undefined) {
-            return [];
-        } else {
-            return exportOptions;
-        }
-    }
-
-    getExportById(id: string, sourceClass: string) {
-        const options = this.dataSourceOptions.get(sourceClass) || [];
-        const exportIdx = options.findIndex(exp => exp.id === id);
-        let exp = null;
-        if (exportIdx !== -1) {
-            exp = options[exportIdx];
-            return exp;
-        }
-        return exp;
-    }
-
-    loadDataSourceOptions(sourceClass: string, limit: number, offset: number, search?: string) {
-        if (sourceClass === 'Exports') {
-            return this.getExports({ limit: limit, offset: offset, search: search });
-        } else if (sourceClass === 'Devices') {
-            return this.getDevices({ limit: limit, offset: offset, searchText: search });
-        } else if (sourceClass === 'Device Groups') {
-            return this.getDeviceGroups({ limit: limit, offset: offset, search: search });
-        } else if (sourceClass === 'Locations') {
-            return this.getLocations({ limit: limit, offset: offset, search: search });
-        }
-        return throwError(() => new Error('No valid DataSourceClass'));
+    /** The item of a selected id: the current selection first (its objects are the ones of the config), then what the selects delivered. */
+    getExportById(id: string, sourceClass: string): DataSourceItem | null {
+        return this.selectedExportsBySource.get(sourceClass)?.find(exp => exp.id === id)
+            ?? this.knownBySource.get(sourceClass)?.get(id)
+            ?? null;
     }
 
     updateCriteriaAndAspects(sourceClass: string) {

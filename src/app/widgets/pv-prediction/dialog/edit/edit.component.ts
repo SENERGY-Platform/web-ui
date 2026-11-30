@@ -23,7 +23,7 @@ import { DashboardResponseMessageModel } from 'src/app/modules/dashboard/shared/
 import { saveWidgetEdits } from 'src/app/modules/dashboard/shared/save-widget-edits';
 import { WidgetModel } from 'src/app/modules/dashboard/shared/dashboard-widget.model';
 import { DashboardService } from 'src/app/modules/dashboard/shared/dashboard.service';
-import { ExportModel, ExportResponseModel } from 'src/app/modules/exports/shared/export.model';
+import { ExportModel } from 'src/app/modules/exports/shared/export.model';
 import { ExportService } from 'src/app/modules/exports/shared/export.service';
 import { ChartsExportMeasurementModel } from 'src/app/widgets/charts/export/shared/charts-export-properties.model';
 import { PVPredictionNextValue, PVPredictionProperties } from '../../shared/prediction.model';
@@ -37,13 +37,20 @@ import { MtxSelect, MtxOption } from '@ng-matero/extensions/select';
 import { MatCheckbox } from '@angular/material/checkbox';
 import { MatButton } from '@angular/material/button';
 import { DialogHeaderComponent } from '../../../../core/components/dialog-header/dialog-header.component';
+import { PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../../core/components/paged-select/paged-select-source';
+
+/** The export as the pv prediction form holds it. */
+function toExportMeasurement(exportModel: ExportModel): ChartsExportMeasurementModel {
+    return { id: exportModel.ID as string, name: exportModel.Name as string, values: exportModel.Values, exportDatabaseId: exportModel.ExportDatabaseID };
+}
 
 @Component({
     selector: 'app-edit',
     templateUrl: './edit.component.html',
     styleUrls: ['./edit.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, WidgetSpinnerComponent, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatCheckbox, MtxOption, MatDialogActions, MatButton]
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, WidgetSpinnerComponent, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatCheckbox, MtxOption, MatDialogActions, MatButton]
 })
 export class PVPredictionEditComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<PVPredictionEditComponent>>(MatDialogRef);
@@ -67,7 +74,13 @@ export class PVPredictionEditComponent implements OnInit {
     dashboardId: string;
     widgetId: string;
     widget: WidgetModel = {} as WidgetModel;
-    exports: ChartsExportMeasurementModel[] = [];
+    exportSource: PagedSelectConfig<ChartsExportMeasurementModel> = {
+        page: (search, limit, offset) =>
+            this.exportService.getAvailableExportsPage(search, limit, offset).pipe(
+                map((page) => ({ items: page.items.map(toExportMeasurement), received: page.received }))),
+        byIds: (ids) => this.exportService.getAvailableExportsByIds(ids).pipe(map((exports) => exports.map(toExportMeasurement))),
+        idOf: (exportMeasurement) => exportMeasurement.id,
+    };
     ready = false;
 
     levels = [
@@ -100,9 +113,7 @@ export class PVPredictionEditComponent implements OnInit {
     }
 
     ngOnInit() {
-        this.getAvailableExports().pipe(
-            concatMap((_) => this.getWidgetData())
-        ).subscribe({
+        this.getWidgetData().subscribe({
             next: (_) => {
                 this.ready = true;
             },
@@ -133,17 +144,21 @@ export class PVPredictionEditComponent implements OnInit {
 
     getWidgetData(): Observable<WidgetModel> {
         return this.dashboardService.getWidget(this.dashboardId, this.widgetId).pipe(
-            map((widget: WidgetModel) => {
+            concatMap((widget: WidgetModel) => {
                 this.widget = widget;
-                const exportElement = this.exports.find((availableExport) => availableExport.id === this.widget.properties.pvPrediction?.exportID);
-                this.form.patchValue({
-                    name: widget.name,
-                    export: exportElement,
-                    displayTimeline: widget.properties.pvPrediction?.displayTimeline,
-                    displayNextValue: widget.properties.pvPrediction?.displayNextValue,
-                    nextValueConfig: widget.properties.pvPrediction?.nextValueConfig
-                });
-                return widget;
+                const exportId = widget.properties.pvPrediction?.exportID;
+                return this.exportService.getAvailableExportsByIds(exportId ? [exportId] : []).pipe(
+                    map((exports) => {
+                        this.form.patchValue({
+                            name: widget.name,
+                            export: exports[0] ? toExportMeasurement(exports[0]) : undefined,
+                            displayTimeline: widget.properties.pvPrediction?.displayTimeline,
+                            displayNextValue: widget.properties.pvPrediction?.displayNextValue,
+                            nextValueConfig: widget.properties.pvPrediction?.nextValueConfig
+                        });
+                        return widget;
+                    }),
+                );
             })
         );
     }
@@ -177,27 +192,6 @@ export class PVPredictionEditComponent implements OnInit {
         saveWidgetEdits(obs).subscribe(() => {
             this.dialogRef.close(this.widget);
         });
-    }
-
-    getAvailableExports(): Observable<ExportResponseModel | null> {
-        return this.exportService.getExports(true, '', 9999, 0, 'name', 'asc', undefined, undefined).pipe(
-            map((exports: ExportResponseModel | null) => {
-                const tmp: ChartsExportMeasurementModel[] = [];
-                if (exports !== null) {
-                    exports.instances?.forEach((exportModel: ExportModel) => {
-                        if (
-                            exportModel.ID !== undefined &&
-                  exportModel.Name !== undefined // &&
-                  // EnergyPredictionRequirementsService.exportHasRequiredValues(exportModel.Values)
-                        ) {
-                            tmp.push({ id: exportModel.ID, name: exportModel.Name, values: exportModel.Values, exportDatabaseId: exportModel.ExportDatabaseID });
-                        }
-                    });
-                }
-                this.exports = tmp;
-                return exports;
-            })
-        );
     }
 
     displayFn(input?: ChartsExportMeasurementModel): string {

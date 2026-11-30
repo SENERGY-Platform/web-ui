@@ -41,11 +41,19 @@
               }
               <mat-label>{{field.label}}</mat-label>
               <!-- multiselects are cleared per chip, so they don't need the additional clear all button -->
-              <mtx-select [items]="items[field.key]" [formControlName]="field.key"
-                [bindLabel]="field.bindLabel || ''" [bindValue]="field.bindValue || ''"
-                [multiple]="field.type === 'multiselect'" [closeOnSelect]="field.type !== 'multiselect'"
-                [clearable]="field.type !== 'multiselect'" [addTag]="addTagFns[field.key]"
-              appendTo=".ng-select-anchor"></mtx-select>
+              @if (field.source) {
+                <mtx-select [senergyPagedSelect]="field.source" [formControlName]="field.key"
+                  [bindLabel]="field.bindLabel || ''" [bindValue]="field.bindValue || ''"
+                  [multiple]="field.type === 'multiselect'" [closeOnSelect]="field.type !== 'multiselect'"
+                  [clearable]="field.type !== 'multiselect'" [addTag]="addTagFns[field.key]"
+                appendTo=".ng-select-anchor"></mtx-select>
+              } @else {
+                <mtx-select [items]="items[field.key]" [formControlName]="field.key"
+                  [bindLabel]="field.bindLabel || ''" [bindValue]="field.bindValue || ''"
+                  [multiple]="field.type === 'multiselect'" [closeOnSelect]="field.type !== 'multiselect'"
+                  [clearable]="field.type !== 'multiselect'" [addTag]="addTagFns[field.key]"
+                appendTo=".ng-select-anchor"></mtx-select>
+              }
               @if (field.hint) {
                 <mat-hint>{{field.hint}}</mat-hint>
               }

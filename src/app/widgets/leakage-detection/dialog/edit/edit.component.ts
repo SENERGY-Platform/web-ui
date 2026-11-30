@@ -27,6 +27,8 @@ import { ExportService } from 'src/app/modules/exports/shared/export.service';
 import { LeakageDetectionWidgetPropertiesModel } from '../../shared/leakage-detction.model';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../../core/components/paged-select/paged-select-source';
 import { WidgetSpinnerComponent } from '../../../components/widget-spinner/widget-spinner.component';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
@@ -40,7 +42,7 @@ import { DialogHeaderComponent } from '../../../../core/components/dialog-header
     templateUrl: './edit.component.html',
     styleUrls: ['./edit.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, WidgetSpinnerComponent, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton]
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, WidgetSpinnerComponent, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton]
 })
 export class LeakageDetectionEditComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<LeakageDetectionEditComponent>>(MatDialogRef);
@@ -57,7 +59,7 @@ export class LeakageDetectionEditComponent implements OnInit {
     dashboardId: string;
     widgetId: string;
     widget: WidgetModel = {} as WidgetModel;
-    exports: ExportModel[] = [];
+    exportSource: PagedSelectConfig<ExportModel> = this.exportService.exportSelectSource();
     ready = false;
 
     constructor() {
@@ -79,13 +81,7 @@ export class LeakageDetectionEditComponent implements OnInit {
     }
 
     ngOnInit() {
-        this.exportService.getAvailableExports().pipe(
-            concatMap((exports) => {
-                this.exports = exports;
-                // console.log(exports)
-                return this.getWidgetData();
-            })
-        ).subscribe({
+        this.getWidgetData().subscribe({
             next: (_) => {
                 this.ready = true;
             },
@@ -98,14 +94,18 @@ export class LeakageDetectionEditComponent implements OnInit {
 
     getWidgetData(): Observable<WidgetModel> {
         return this.dashboardService.getWidget(this.dashboardId, this.widgetId).pipe(
-            map((widget: WidgetModel) => {
+            concatMap((widget: WidgetModel) => {
                 this.widget = widget;
-                const exportElement = this.exports.find((availableExport) => availableExport.ID === this.widget.properties.leakageDetection?.exportID);
-                this.form.patchValue({
-                    name: widget.name,
-                    export: exportElement,
-                });
-                return widget;
+                const exportId = this.widget.properties.leakageDetection?.exportID;
+                return this.exportService.getAvailableExportsByIds(exportId ? [exportId] : []).pipe(
+                    map((exports) => {
+                        this.form.patchValue({
+                            name: widget.name,
+                            export: exports[0],
+                        });
+                        return widget;
+                    })
+                );
             })
         );
     }

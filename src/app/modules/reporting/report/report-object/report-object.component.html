@@ -53,8 +53,7 @@
   }
 
   @if (inputType === 'query' && queryForm !== undefined) {
-    <senergy-reporting-query-editor [form]="queryForm!"
-      [allDevices]="allDevices" [allDeviceGroups]="allDeviceGroups" [valueType]="node.data.valueType">
+    <senergy-reporting-query-editor [form]="queryForm!" [valueType]="node.data.valueType">
     </senergy-reporting-query-editor>
   }
 

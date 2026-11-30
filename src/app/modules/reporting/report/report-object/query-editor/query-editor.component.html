@@ -30,7 +30,7 @@
     <div class="ly-column">
       <mat-form-field class="ly-flex" color="accent" appearance="outline">
         <mat-label>Device</mat-label>
-        <mtx-select formControlName="device" [items]="allDevices" bindLabel="display_name" bindValue="id"
+        <mtx-select formControlName="device" [senergyPagedSelect]="devicesSource" bindLabel="display_name" bindValue="id"
         virtualScroll="true" placeholder="Type to search" appendTo=".ng-select-anchor"></mtx-select>
         <mat-error senergyError label="Device"></mat-error>
       </mat-form-field>
@@ -53,7 +53,7 @@
     <div class="ly-column">
       <mat-form-field class="ly-flex" color="accent" appearance="outline">
         <mat-label>Device Group</mat-label>
-        <mtx-select formControlName="deviceGroupId" [items]="deviceGroupOptions" bindLabel="name" bindValue="id"
+        <mtx-select formControlName="deviceGroupId" [senergyPagedSelect]="deviceGroupsSource" bindLabel="name" bindValue="id"
         virtualScroll="true" placeholder="Type to search" appendTo=".ng-select-anchor"></mtx-select>
         <mat-error senergyError label="Device Group"></mat-error>
       </mat-form-field>

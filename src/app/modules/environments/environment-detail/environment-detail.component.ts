@@ -30,8 +30,6 @@ import { DialogsService } from '../../../core/services/dialogs.service';
 import { DeleteDialogOptions, DeleteDialogResponse } from '../../../core/dialogs/delete-dialog.component';
 import { DeviceInstancesSelectDialogComponent } from '../../devices/device-instances/dialogs/device-instances-select-dialog.component';
 import { DeviceTypeModel } from '../../metadata/device-types-overview/shared/device-type.model';
-import { ExportService } from '../../exports/shared/export.service';
-import { ExportModel } from '../../exports/shared/export.model';
 import { UrlStateService } from '../../../core/services/url-state.service';
 import {
     Asset,
@@ -138,7 +136,6 @@ export class EnvironmentDetailComponent implements OnInit, OnDestroy {
     private dialog = inject(MatDialog);
     private platformDevices = inject(PlatformDeviceLookup);
     private liveState = inject(EnvironmentsLiveState);
-    private exportService = inject(ExportService);
     private changeDetectorRef = inject(ChangeDetectorRef);
     private urlState = inject(UrlStateService);
 
@@ -158,8 +155,6 @@ export class EnvironmentDetailComponent implements OnInit, OnDestroy {
     isDirty = false;
     problems: Problem[] = [];
     datasets: DatasetMeta[] = [];
-    /** Exports the current user can pick as a dataset source's export origin, loaded once (see ExportService.getAvailableExports). */
-    exports: ExportModel[] = [];
 
     treeControl = new NestedTreeControl<EnvTreeNode, string>((node) => node.children, { trackBy: (node) => node.key });
     dataSource = new MatTreeNestedDataSource<EnvTreeNode>();
@@ -286,7 +281,6 @@ export class EnvironmentDetailComponent implements OnInit, OnDestroy {
         this.id = this.route.snapshot.paramMap.get('id') || '';
         this.tabToRestore = this.urlState.getInt('tab', 0);
         this.environmentsService.listDatasets().subscribe((datasets) => (this.datasets = datasets));
-        this.exportService.getAvailableExports().subscribe((exports) => (this.exports = exports));
         this.environmentsService.listDeviceTypes().subscribe((types) => {
             this.deviceTypes = types;
             this.deviceTypesById = new Map(types.filter((t) => t.id).map((t) => [t.id as string, t]));

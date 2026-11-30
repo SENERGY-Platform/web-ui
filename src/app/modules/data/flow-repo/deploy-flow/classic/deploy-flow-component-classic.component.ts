@@ -15,6 +15,7 @@
  */
 
 import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
+import { map } from 'rxjs/operators';
 import { ParserService } from '../../shared/parser.service';
 import { ActivatedRoute, Router } from '@angular/router';
 import { ConfigModel, ParseModel } from '../../shared/parse.model';
@@ -41,13 +42,15 @@ import { PageHeaderComponent } from '../../../../../core/components/page-header/
 import { FormSectionComponent } from '../../../../../core/components/form-section/form-section.component';
 import { SaveBarComponent } from '../../../../../core/components/save-bar/save-bar.component';
 import { snackError, snackSuccess } from 'src/app/core/services/snack-bar-messages';
+import { PagedSelectDirective } from '../../../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../../../core/components/paged-select/paged-select-source';
 
 @Component({
     selector: 'senergy-deploy-flow-classic',
     templateUrl: './deploy-flow-component-classic.component.html',
     styleUrls: ['./deploy-flow-component-classic.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatFormField, MatLabel, MatInput, FormsModule, MatError, MatErrorMessagesDirective, MtxSelect, MatCheckbox, SpinnerComponent, PageHeaderComponent, FormSectionComponent, SaveBarComponent]
+    imports: [MatFormField, MatLabel, MatInput, FormsModule, MatError, MatErrorMessagesDirective, MtxSelect, PagedSelectDirective, MatCheckbox, SpinnerComponent, PageHeaderComponent, FormSectionComponent, SaveBarComponent]
 })
 export class DeployFlowClassicComponent {
     private parserService = inject(ParserService);
@@ -67,8 +70,10 @@ export class DeployFlowClassicComponent {
     deviceTypes = [] as any;
     paths = [] as any;
 
-    allDevices: DeviceInstanceModel[] = [];
-    devices: DeviceInstanceModel[][][] = [[[]]];
+    /** Device select of each input port (operator, port), paged from the server. A new object makes the select reload. */
+    deviceSources: PagedSelectConfig<DeviceInstanceModel>[][] = [];
+    private allDeviceSource = this.devicePageSource();
+    private deviceSourcesByType = new Map<string, PagedSelectConfig<DeviceInstanceModel>>();
 
     Arr = Array;
 
@@ -106,20 +111,8 @@ export class DeployFlowClassicComponent {
 
         this.parserService.getInputs(this.id).subscribe((resp: ParseModel[]) => {
             this.inputs = resp;
-            // every operator renders at once, so each port needs a list before the devices arrive
-            this.inputs?.forEach((input, operatorKey) => {
-                this.devices[operatorKey] = (input.inPorts ?? []).map(() => []);
-            });
-            this.deviceInstanceService.getDeviceInstances({limit: 9999, offset: 0}).subscribe((deviceTotal) => {
-                const devices = deviceTotal.result;
-                this.allDevices = devices;
-                this.inputs?.forEach((input, operatorKey) => {
-                    this.devices[operatorKey] = [];
-                    input.inPorts?.forEach((_, deviceKey) => {
-                        this.devices[operatorKey][deviceKey] = devices;
-                    });
-                });
-            });
+            // every operator renders at once, so each port needs its source before the select is shown
+            this.deviceSources = (this.inputs ?? []).map((input) => (input.inPorts ?? []).map(() => this.allDeviceSource));
             this.createMappingVars();
             this.ready = true;
         });
@@ -213,18 +206,37 @@ export class DeployFlowClassicComponent {
 
     deviceChanged(device: DeviceInstanceModel[], inputId: string, port: string, operatorKey: number, deviceKey: number) {
         if (device.length === 0) {
-            this.devices[operatorKey][deviceKey] = this.allDevices;
+            this.deviceSources[operatorKey][deviceKey] = this.allDeviceSource;
         } else {
             this.deviceTypeService.getDeviceType(device[0].device_type_id).subscribe((resp: DeviceTypeModel | null) => {
                 if (resp !== null) {
                     this.deviceTypes[inputId][port] = resp;
                     this.paths[inputId][port] = [];
-                    this.devices[operatorKey][deviceKey] = this.devices[operatorKey][deviceKey].filter(function(dev) {
-                        return dev.device_type_id === device[0].device_type_id;
-                    });
+                    this.deviceSources[operatorKey][deviceKey] = this.deviceSourceOfType(device[0].device_type_id);
                 }
             });
         }
+    }
+
+    /** Pages of the devices, narrowed to one device type when given. */
+    private devicePageSource(deviceTypeId?: string): PagedSelectConfig<DeviceInstanceModel> {
+        return {
+            page: (searchText, limit, offset) =>
+                this.deviceInstanceService.getDeviceInstances({ limit, offset, searchText, deviceTypeIds: deviceTypeId ? [deviceTypeId] : undefined }).pipe(
+                    map((resp) => ({ items: resp.result, total: resp.total })),
+                ),
+            byIds: (ids) => this.deviceInstanceService.getDeviceListByIds(ids),
+        };
+    }
+
+    /** One source per device type, so a port that keeps its type keeps its loaded pages. */
+    private deviceSourceOfType(deviceTypeId: string): PagedSelectConfig<DeviceInstanceModel> {
+        let source = this.deviceSourcesByType.get(deviceTypeId);
+        if (source === undefined) {
+            source = this.devicePageSource(deviceTypeId);
+            this.deviceSourcesByType.set(deviceTypeId, source);
+        }
+        return source;
     }
 
     serviceChanged(service: DeviceTypeServiceModel, inputId: string, port: string) {

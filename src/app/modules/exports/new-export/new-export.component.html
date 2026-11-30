@@ -41,7 +41,7 @@
         @if (exportForm.getRawValue().selector === 'device') {
           <mat-form-field class="full-width field-limit" color="accent" appearance="outline">
             <mat-label>Device</mat-label>
-            <mtx-select formControlName="device" [items]="devices" bindLabel="display_name" required
+            <mtx-select formControlName="device" [senergyPagedSelect]="devicesSource" bindLabel="display_name" required
               appendTo=".ng-select-anchor">
             </mtx-select>
             <mat-error senergyError label="Device"></mat-error>
@@ -88,7 +88,7 @@
         @if (exportForm.getRawValue().selector === 'import') {
           <mat-form-field class="full-width field-limit" color="accent" appearance="outline">
             <mat-label>Import</mat-label>
-            <mtx-select formControlName="import" [items]="imports" bindLabel="name" required
+            <mtx-select formControlName="import" [senergyPagedSelect]="importsSource" bindLabel="name" required
               appendTo=".ng-select-anchor">
             </mtx-select>
             <mat-error senergyError label="Import"></mat-error>

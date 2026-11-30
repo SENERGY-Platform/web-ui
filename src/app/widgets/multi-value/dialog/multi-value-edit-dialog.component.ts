@@ -17,13 +17,15 @@
 import { afterNextRender, Component, ElementRef, Injector, OnInit, ChangeDetectionStrategy, inject, DestroyRef, QueryList, ViewChildren } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { DialogHeaderComponent } from '../../../core/components/dialog-header/dialog-header.component';
+import { PagedSelectDirective } from '../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../core/components/paged-select/paged-select-source';
 import { FormSectionComponent } from '../../../core/components/form-section/form-section.component';
 import { TreeDetailLayoutComponent } from '../../../core/components/tree-detail-layout/tree-detail-layout.component';
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
 import { WidgetModel } from '../../../modules/dashboard/shared/dashboard-widget.model';
 import { ChartsExportMeasurementModel } from '../../charts/export/shared/charts-export-properties.model';
 import { DeploymentsService } from '../../../modules/processes/deployments/shared/deployments.service';
-import { ExportModel, ExportResponseModel, ExportValueModel } from '../../../modules/exports/shared/export.model';
+import { ExportValueModel } from '../../../modules/exports/shared/export.model';
 import { DashboardService } from '../../../modules/dashboard/shared/dashboard.service';
 import { ExportService } from '../../../modules/exports/shared/export.service';
 import { DashboardResponseMessageModel } from '../../../modules/dashboard/shared/dashboard-response-message.model';
@@ -31,7 +33,7 @@ import { saveWidgetEdits } from '../../../modules/dashboard/shared/save-widget-e
 import { MultiValueMeasurement, MultiValueOrderEnum } from '../shared/multi-value.model';
 import { AbstractControl, FormArray, FormBuilder, FormControl, FormGroup, ValidationErrors, ValidatorFn, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { emptyObjectValidator } from '../../../core/validators/empty-object.validator';
-import { Observable } from 'rxjs';
+import { map, Observable } from 'rxjs';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../core/directives/close-mtx-select-on-scroll.directive';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
@@ -49,7 +51,7 @@ import { MatIcon } from '@angular/material/icon';
     templateUrl: './multi-value-edit-dialog.component.html',
     styleUrls: ['../../shared/dialog-list-detail.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, FormSectionComponent, TreeDetailLayoutComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MtxOption, NgTemplateOutlet, MatMenu, MatMenuItem, MatMenuTrigger, MatTooltip, MatSlideToggle, MatIconButton, MatIcon, MatDialogActions, MatButton]
+    imports: [DialogHeaderComponent, FormSectionComponent, TreeDetailLayoutComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MtxOption, NgTemplateOutlet, MatMenu, MatMenuItem, MatMenuTrigger, MatTooltip, MatSlideToggle, MatIconButton, MatIcon, MatDialogActions, MatButton]
 })
 export class MultiValueEditDialogComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<MultiValueEditDialogComponent>>(MatDialogRef);
@@ -60,7 +62,16 @@ export class MultiValueEditDialogComponent implements OnInit {
     private destroyRef = inject(DestroyRef);
     private injector = inject(Injector);
 
-    exports: ChartsExportMeasurementModel[] = [];
+    exportSource: PagedSelectConfig<ChartsExportMeasurementModel> = {
+        page: (search, limit, offset) =>
+            this.exportService.getAvailableExportsPage(search, limit, offset).pipe(
+                map((page) => ({
+                    items: page.items.map((exportModel) => ({ id: exportModel.ID as string, name: exportModel.Name as string, values: exportModel.Values })),
+                    received: page.received,
+                })),
+            ),
+        idOf: (exportMeasurement) => exportMeasurement.id,
+    };
     dashboardId: string;
     widgetId: string;
     widget: WidgetModel = {} as WidgetModel;
@@ -102,7 +113,6 @@ export class MultiValueEditDialogComponent implements OnInit {
         this.dashboardService.getWidget(this.dashboardId, this.widgetId).subscribe((widget: WidgetModel) => {
             this.widget = widget;
             const measurements = this.widget.properties.multivaluemeasurements || [];
-            this.initDeployments();
             (this.formGroup.get('name') as FormControl).setValue(widget.name);
             (this.formGroup.get('order') as FormControl).setValue(widget.properties.order || 0);
             (this.formGroup.get('valueAlias') as FormControl).setValue(widget.properties.valueAlias);
@@ -274,18 +284,6 @@ export class MultiValueEditDialogComponent implements OnInit {
         });
 
         this.getMeasurements().push(newGroup);
-    }
-
-    initDeployments() {
-        this.exportService.getExports(true, '', 9999, 0, 'name', 'asc').subscribe((exports: ExportResponseModel | null) => {
-            if (exports !== null) {
-                exports.instances?.forEach((exportModel: ExportModel) => {
-                    if (exportModel.ID !== undefined && exportModel.Name !== undefined) {
-                        this.exports.push({ id: exportModel.ID, name: exportModel.Name, values: exportModel.Values });
-                    }
-                });
-            }
-        });
     }
 
     close(): void {

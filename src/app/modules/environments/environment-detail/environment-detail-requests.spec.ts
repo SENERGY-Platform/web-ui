@@ -82,7 +82,6 @@ describe('EnvironmentDetailComponent requests', () => {
 
     beforeEach(waitForAsync(() => {
         const exportServiceSpy = createSpyFromClass(ExportService);
-        exportServiceSpy.getAvailableExports.and.returnValue(of([]));
         TestBed.configureTestingModule({
             imports: [NoopAnimationsModule, EnvironmentDetailComponent],
             providers: [

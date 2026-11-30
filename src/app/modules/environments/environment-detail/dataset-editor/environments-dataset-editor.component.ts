@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { Component, EventEmitter, Input, Output, ChangeDetectionStrategy } from '@angular/core';
+import { Component, EventEmitter, Input, Output, ChangeDetectionStrategy, OnChanges, SimpleChanges, inject } from '@angular/core';
 import {
     ANCHOR_MODES,
     anchorModeHint,
@@ -34,6 +34,9 @@ import {
 } from '../../shared/environments.model';
 import { DeviceTypeModel } from '../../../metadata/device-types-overview/shared/device-type.model';
 import { ExportModel, ExportValueModel } from '../../../exports/shared/export.model';
+import { ExportService } from '../../../exports/shared/export.service';
+import { PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../../core/components/paged-select/paged-select-source';
 import { MatFormField, MatLabel, MatHint } from '@angular/material/form-field';
 import { MtxSelect, MtxOption } from '@ng-matero/extensions/select';
 import { FormsModule } from '@angular/forms';
@@ -83,12 +86,13 @@ function isNumericExportColumn(value: ExportValueModel): boolean {
     templateUrl: './environments-dataset-editor.component.html',
     styleUrls: ['./environments-dataset-editor.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatFormField, MatLabel, MtxSelect, FormsModule, MtxOption, MatHint, MatButton, RouterLink, MatIcon, MatInput, MatTooltip, MatCheckbox, MatIconButton]
+    imports: [MatFormField, MatLabel, MtxSelect, PagedSelectDirective, FormsModule, MtxOption, MatHint, MatButton, RouterLink, MatIcon, MatInput, MatTooltip, MatCheckbox, MatIconButton]
 })
-export class EnvironmentsDatasetEditorComponent {
+export class EnvironmentsDatasetEditorComponent implements OnChanges {
+    private exportService = inject(ExportService);
+
     @Input() dataset: DatasetSource | undefined;
     @Input() datasets: DatasetMeta[] = [];
-    @Input() exports: ExportModel[] = [];
     @Input() platformDeviceName: string | undefined;
     @Input() serviceOptions: DeviceTypeModel['services'] = [];
     @Input() columnOptions: string[] = [];
@@ -96,6 +100,11 @@ export class EnvironmentsDatasetEditorComponent {
     @Output() selectDevice = new EventEmitter<void>();
     /** Fires on filter/fallback row add/remove and fallback toggle only, not on a field edit -- see the class comment. */
     @Output() datasetRestructured = new EventEmitter<void>();
+
+    exportSource: PagedSelectConfig<ExportModel> = this.exportService.exportSelectSource();
+    /** The export of an export origin, loaded by id when the origin's ref is set. Its columns feed the column select. */
+    private exportsById = new Map<string, ExportModel>();
+    private exportIdsRequested = new Set<string>();
 
     DATASET_ORIGINS = DATASET_ORIGINS;
     datasetOriginLabel = datasetOriginLabel;
@@ -109,8 +118,27 @@ export class EnvironmentsDatasetEditorComponent {
     followProblem = followProblem;
     datasetGapProblems = datasetGapProblems;
 
+    ngOnChanges(changes: SimpleChanges): void {
+        if (changes['dataset']) {
+            this.loadSelectedExport();
+        }
+    }
+
     onFieldChange(): void {
+        this.loadSelectedExport();
         this.datasetChange.emit();
+    }
+
+    /** The export select holds only the ref; the export itself is fetched once per ref to know its columns. */
+    private loadSelectedExport(): void {
+        const ref = this.dataset?.origin === 'export' ? this.dataset.ref : undefined;
+        if (!ref || this.exportsById.has(ref) || this.exportIdsRequested.has(ref)) {
+            return;
+        }
+        this.exportIdsRequested.add(ref);
+        this.exportService.getAvailableExportsByIds([ref]).subscribe((exports) => {
+            exports.forEach((exportModel) => this.exportsById.set(String(exportModel.ID), exportModel));
+        });
     }
 
     /**
@@ -153,7 +181,7 @@ export class EnvironmentsDatasetEditorComponent {
     }
 
     columnsForExport(exportId: string | undefined): ExportValueModel[] {
-        return (this.exports.find((e) => e.ID === exportId)?.Values || []).filter(isNumericExportColumn);
+        return (this.exportsById.get(exportId ?? '')?.Values || []).filter(isNumericExportColumn);
     }
 
     trackByFilter(_index: number, filter: DatasetFilter): DatasetFilter {

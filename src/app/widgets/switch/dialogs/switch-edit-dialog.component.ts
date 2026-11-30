@@ -18,7 +18,7 @@ import { Component, OnInit, ViewChild, ChangeDetectionStrategy, inject, DestroyR
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormBuilder, FormGroup, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { Observable } from 'rxjs';
-import { map, startWith } from 'rxjs/operators';
+import { map } from 'rxjs/operators';
 import { DeploymentsModel } from '../../../modules/processes/deployments/shared/deployments.model';
 import { DeploymentsService } from '../../../modules/processes/deployments/shared/deployments.service';
 import { DashboardService } from '../../../modules/dashboard/shared/dashboard.service';
@@ -30,15 +30,16 @@ import { MatTable, MatColumnDef, MatHeaderCellDef, MatHeaderCell, MatCellDef, Ma
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectDirective } from '../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../core/components/paged-select/paged-select-source';
+import { MtxSelect } from '@ng-matero/extensions/select';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { MatErrorMessagesDirective } from '../../../core/directives/matError.directive';
-import { MatAutocompleteTrigger, MatAutocomplete } from '@angular/material/autocomplete';
 import { MatOption } from '@angular/material/core';
 import { MatSelect } from '@angular/material/select';
 import { MatIconButton, MatButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
-import { AsyncPipe } from '@angular/common';
 import { DialogHeaderComponent } from '../../../core/components/dialog-header/dialog-header.component';
 
 export interface TableElement {
@@ -51,7 +52,7 @@ export interface TableElement {
     templateUrl: './switch-edit-dialog.component.html',
     styleUrls: ['./switch-edit-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MatTable, MatColumnDef, MatHeaderCellDef, MatHeaderCell, MatCellDef, MatCell, MatFooterCellDef, MatFooterCell, MatAutocompleteTrigger, MatAutocomplete, MatOption, MatSelect, MatIconButton, MatIcon, MatHeaderRowDef, MatHeaderRow, MatRowDef, MatRow, MatFooterRowDef, MatFooterRow, MatDialogActions, MatButton, AsyncPipe]
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, MtxSelect, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MatTable, MatColumnDef, MatHeaderCellDef, MatHeaderCell, MatCellDef, MatCell, MatFooterCellDef, MatFooterCell, MatOption, MatSelect, MatIconButton, MatIcon, MatHeaderRowDef, MatHeaderRow, MatRowDef, MatRow, MatFooterRowDef, MatFooterRow, MatDialogActions, MatButton]
 })
 export class SwitchEditDialogComponent implements OnInit {
     private fb = inject(FormBuilder);
@@ -61,8 +62,11 @@ export class SwitchEditDialogComponent implements OnInit {
     private destroyRef = inject(DestroyRef);
 
     @ViewChild(MatTable, { static: false }) table!: MatTable<DeploymentsModel>;
-    deployments: DeploymentsModel[] = [];
-    filteredDeployments: Observable<DeploymentsModel[]> = new Observable();
+    deploymentSource: PagedSelectConfig<DeploymentsModel> = {
+        page: (search, limit, offset) =>
+            this.deploymentsService.getAll(search, limit, offset, 'deploymentTime', 'desc', '').pipe(map((items) => ({ items }))),
+        idOf: (deployment) => deployment.id,
+    };
 
     displayedColumns: string[] = ['name', 'trigger', 'delete'];
     columnsToDisplay: string[] = this.displayedColumns.slice();
@@ -96,7 +100,6 @@ export class SwitchEditDialogComponent implements OnInit {
 
     ngOnInit() {
         this.getWidgetData();
-        this.initDeployments();
         this.onChanges();
     }
 
@@ -122,17 +125,6 @@ export class SwitchEditDialogComponent implements OnInit {
                 });
             }
             this.table.renderRows();
-        });
-    }
-
-    initDeployments() {
-        this.deploymentsService.getAll('', 99999, 0, 'deploymentTime', 'desc', '').subscribe((deployments: DeploymentsModel[]) => {
-            this.deployments = deployments;
-            this.filteredDeployments = this.formGroup.controls['deployment'].valueChanges.pipe(
-                startWith(''),
-                map((value) => (typeof value === 'string' || value === null ? value : value.name)),
-                map((name) => (name ? this._filter(name) : this.deployments.slice())),
-            );
         });
     }
 
@@ -167,33 +159,22 @@ export class SwitchEditDialogComponent implements OnInit {
         });
     }
 
-    private _filter(value: string): DeploymentsModel[] {
-        const filterValue = value.toLowerCase();
-        return this.deployments.filter((option) => option.name.toLowerCase().indexOf(filterValue) === 0);
-    }
-
     addColumn() {
-        let value = this.formGroup.controls['deployment'].value;
-        if (value === null || this.deployments.indexOf(value as DeploymentsModel) >= 0) {
-            value = value as DeploymentsModel;
-            this.data.push({
-                name: value.name,
-                id: value.id,
-                trigger: this.newTrigger,
-            });
-            this.table.renderRows();
-            this.formGroup.controls['deployment'].reset('');
-        } else {
-            this.formGroup.controls['deployment'].setErrors({ valid: false });
+        const value = this.formGroup.controls['deployment'].value as DeploymentsModel | null | undefined;
+        if (!value) {
+            return;
         }
+        this.data.push({
+            name: value.name,
+            id: value.id,
+            trigger: this.newTrigger,
+        });
+        this.table.renderRows();
+        this.formGroup.controls['deployment'].reset('');
     }
 
     deleteRow(index: number) {
         this.data.splice(index, 1);
         this.table.renderRows();
-    }
-
-    displayFn(input?: DeploymentsModel): string {
-        return input ? input.name : '';
     }
 }

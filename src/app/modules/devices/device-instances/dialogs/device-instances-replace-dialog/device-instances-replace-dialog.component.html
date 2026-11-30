@@ -69,11 +69,10 @@
         <mat-label>Device</mat-label>
         <mtx-select
           [required]="form.get('mode')?.value === DeviceInstancesReplaceDialogComponent.modeExisting"
+          [senergyPagedSelect]="devicesSource"
           formControlName="device" appendTo=".ng-select-anchor">
-          @for (option of deviceInstancesByType.get(form.get('existing.deviceType')?.value || '') || []; track option) {
-            <mtx-option
-            [value]="option">{{getDeviceName(option)}}</mtx-option>
-          }
+          <ng-template ngSelectLabel let-item="item">{{getDeviceName(item)}}</ng-template>
+          <ng-template ngSelectOption let-item="item">{{getDeviceName(item)}}</ng-template>
         </mtx-select>
         <mat-error senergyError label="Device"></mat-error>
       </mat-form-field>

@@ -31,6 +31,7 @@ import { AspectSelectComponent } from '../../../../../core/components/aspect-sel
 import { DeviceTypeService } from '../../../../metadata/device-types-overview/shared/device-type.service';
 import { FunctionsService } from '../../../../metadata/functions/shared/functions.service';
 import { DeviceClassesService } from '../../../../metadata/device-classes/shared/device-classes.service';
+import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
 import { DeviceTypeAspectNodeModel } from '../../../../metadata/device-types-overview/shared/device-type.model';
 
 const node = (id: string, name: string): DeviceTypeAspectNodeModel => ({
@@ -71,6 +72,7 @@ describe('CriteriaListComponent', () => {
                 { provide: DeviceTypeService, useValue: deviceTypeService },
                 { provide: FunctionsService, useValue: functionsService },
                 { provide: DeviceClassesService, useValue: deviceClassesService },
+                { provide: DeviceGroupsService, useValue: { getDeviceClassListByIds: () => of([]) } },
                 provideHttpClient(withInterceptorsFromDi()),
             ],
         }).compileComponents();

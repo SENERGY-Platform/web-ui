@@ -95,9 +95,9 @@ export function configureDataTableDialogTestBed(rights = { name: true, propertie
     helper.getExportsOfImportInstance.and.returnValue([]);
     helper.getImportTypes.and.returnValue([]);
 
-    deviceGroups.getDeviceGroups.and.returnValue(
-        of({ result: [{ id: 'dg1', name: 'group', criteria: [{ ...DEVICE_GROUP_CRITERIA, interaction: 'request' }] }] } as never),
-    );
+    const group = { id: 'dg1', name: 'group', criteria: [{ ...DEVICE_GROUP_CRITERIA, interaction: 'request' }] };
+    deviceGroups.getDeviceGroups.and.returnValue(of({ result: [group] } as never));
+    deviceGroups.getDeviceGroupListByIds.and.callFake((ids: string[]) => of(ids.includes(group.id) ? [group] : [] as never));
     deviceGroups.getAspectListByIds.and.returnValue(of([]));
     deviceGroups.getFunctionListByIds.and.returnValue(of([{ id: 'f1', concept_id: 'c1', display_name: 'Temp' }] as never));
     deviceGroups.getDeviceClassListByIds.and.returnValue(of([]));

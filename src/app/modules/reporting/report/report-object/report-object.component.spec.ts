@@ -31,10 +31,8 @@ import { ReportObjectModel } from '../../shared/reporting.model';
 import { buildReportObjectsForm, groupOf } from '../../shared/report-object-form';
 import { ReportObjectNode, buildReportObjectNodes, findNode } from '../../shared/report-object-node';
 import { ReportObjectViewService } from '../../shared/report-object-view.service';
-import { DeviceInstanceModel } from '../../../devices/device-instances/shared/device-instances.model';
 import { provideNativeDateAdapter } from '@angular/material/core';
 
-const device = { id: 'd1', name: 'Device 1', display_name: 'Device 1', device_type_id: 'dt1' } as DeviceInstanceModel;
 
 const query = (path = 'root.value', deviceId = 'd1', serviceId = 's1') =>
     ({ columns: [{ name: path }], deviceId, serviceId });
@@ -63,7 +61,6 @@ describe('ReportObjectComponent', () => {
 
     const select = (path: string) => {
         component.node = findNode(nodes, path)!;
-        component.allDevices = [device];
         component.ngOnChanges();
         fixture.detectChanges();
     };

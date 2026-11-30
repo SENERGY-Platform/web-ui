@@ -62,6 +62,8 @@ describe('DataSourceSelectorComponent without zone.js', () => {
         exportService.getExports.and.returnValue(of({ instances: [] } as any));
         const deviceGroupsService = createSpyFromClass(DeviceGroupsService);
         deviceGroupsService.getDeviceGroups.and.returnValue(of({ result: [], total: 0 } as any));
+        deviceGroupsService.getAspectListByIds.and.returnValue(of([]));
+        deviceGroupsService.getDeviceClassListByIds.and.returnValue(of([]));
         functions = new Subject<any>();
         const functionsService = createSpyFromClass(FunctionsService);
         functionsService.getFunctions.and.returnValue(functions);
@@ -100,30 +102,45 @@ describe('DataSourceSelectorComponent without zone.js', () => {
         expect(fixture.nativeElement.querySelector('form')).not.toBeNull();
     });
 
-    it('fills the open device list when the scroll end loads the next batch', async () => {
-        await loaded();
-        expect(deviceItems().map(i => i.id)).toEqual(['urn:infai:ses:device:1']);
-        deviceInstancesService.getDeviceInstances.and.returnValue(of({ result: [device('urn:infai:ses:device:2')], total: 2 } as any));
+    const deviceMtx = () => fixture.debugElement.queryAll(By.directive(MtxSelect))[1 + DEVICES].componentInstance as MtxSelect;
+    const fullPage = () => Array.from({ length: 100 }, (_, i) => device('urn:infai:ses:device:p' + i));
 
-        component.onSelectScrollEnd(component.form.controls.exportsBySource.at(DEVICES));
+    it('fills the open device list from the next page when the scroll end is reached', async () => {
+        deviceInstancesService.getDeviceInstances.and.callFake(((o: { offset: number }) =>
+            of(o.offset === 0 ? { result: fullPage(), total: 101 } : { result: [device('urn:infai:ses:device:2')], total: 101 })) as any);
+        await loaded();
+        component.form.controls.dataSourceClasses.setValue(['Devices']);
+        await fixture.whenStable();
+        expect(deviceItems().length).toBe(100);
+
+        deviceMtx().scrollToEnd.emit();
         await fixture.whenStable();
 
-        expect(deviceItems().map(i => i.id)).toEqual(['urn:infai:ses:device:1', 'urn:infai:ses:device:2']);
+        expect(deviceInstancesService.getDeviceInstances).toHaveBeenCalledWith({ limit: 100, offset: 100, searchText: undefined });
+        expect(deviceItems().length).toBe(101);
+        expect(deviceItems()[100].id).toBe('urn:infai:ses:device:2');
     });
 
     it('refills the open device list from the first page when the select closes', async () => {
+        deviceInstancesService.getDeviceInstances.and.callFake(((o: { offset: number }) =>
+            of(o.offset === 0 ? { result: fullPage(), total: 101 } : { result: [device('urn:infai:ses:device:2')], total: 101 })) as any);
         await loaded();
-        component.onSelectScrollEnd(component.form.controls.exportsBySource.at(DEVICES));
-        deviceInstancesService.getDeviceInstances.and.returnValue(of({ result: [device('urn:infai:ses:device:9')], total: 1 } as any));
+        component.form.controls.dataSourceClasses.setValue(['Devices']);
+        await fixture.whenStable();
+        deviceMtx().scrollToEnd.emit();
+        await fixture.whenStable();
+        expect(deviceItems().length).toBe(101);
 
-        component.onSelectClose(component.form.controls.exportsBySource.at(DEVICES));
+        deviceMtx().closeEvent.emit();
         await fixture.whenStable();
 
-        expect(deviceItems().map(i => i.id)).toEqual(['urn:infai:ses:device:9']);
+        expect(deviceItems().length).toBe(100);
     });
 
     it('shows a spinner while the field options of a new selection load and the form again afterwards', async () => {
         await loaded();
+        component.form.controls.dataSourceClasses.setValue(['Devices']);
+        await fixture.whenStable();
         const deviceType$ = new Subject<any>();
         deviceTypeService.getDeviceType.and.returnValue(deviceType$);
 

@@ -17,21 +17,20 @@
 import { Component, EventEmitter, Input, OnInit, Output, ChangeDetectionStrategy, inject, DestroyRef, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AbstractControl, ControlEvent, FormArray, FormBuilder, FormControl, FormGroup, TouchedChangeEvent, ValidatorFn, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
-import { concatMap, map, Observable, Subject, throwError } from 'rxjs';
+import { concatMap, map, Observable, of, throwError } from 'rxjs';
 import { DeviceGroupCriteriaModel, DeviceGroupDisplayModel } from 'src/app/modules/devices/device-groups/shared/device-groups.model';
 import { DeviceInstanceModel } from 'src/app/modules/devices/device-instances/shared/device-instances.model';
 import { ChartsExportMeasurementDisplayModel, ChartsExportVAxesModel } from '../../export/shared/charts-export-properties.model';
 import { environment } from 'src/environments/environment';
 import { ChartsExportRangeTimeTypeEnum } from '../../export/shared/charts-export-range-time-type.enum';
 import { LocationDisplayModel } from 'src/app/modules/devices/locations/shared/locations.model';
-import _ from 'lodash';
-import { debounceTime } from 'rxjs/operators';
 import { MatProgressSpinner } from '@angular/material/progress-spinner';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MtxSelect, MtxOption } from '@ng-matero/extensions/select';
 import { MatErrorMessagesDirective } from '../../../../core/directives/matError.directive';
 import { MatInput } from '@angular/material/input';
-import { ChartsExportVAxesModelWithGroup, DataSourceOptionsService } from './data-source-options.service';
+import { ChartsExportVAxesModelWithGroup, DataSourceOptionsService, sourceClassFromId } from './data-source-options.service';
+import { PagedSelectConfig, PagedSelectDirective } from 'src/app/core/components/paged-select/paged-select.directive';
 import { groupTimeLevels, groupTypeOptions } from './group-options';
 
 export interface DataSourceConfig {
@@ -56,10 +55,6 @@ export interface DataSourceConfig {
 type SourceGroup = FormGroup<{
     sourceClass: FormControl<string | null>;
     sourceExports: FormControl<string[] | null | undefined>;
-    lastScrollStart: FormControl<number | null>;
-    lastScrollEnd: FormControl<number | null>;
-    lastSearch: FormControl<string | null>;
-    lastOffset: FormControl<number | null>;
 }>;
 
 type DataSourceForm = FormGroup<{
@@ -89,7 +84,7 @@ type DataSourceForm = FormGroup<{
     styleUrls: ['./data-source-selector.component.css'],
     changeDetection: ChangeDetectionStrategy.OnPush,
     providers: [DataSourceOptionsService],
-    imports: [MatProgressSpinner, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MtxSelect, MatError, MatErrorMessagesDirective, MtxOption, MatInput]
+    imports: [MatProgressSpinner, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MtxSelect, MatError, MatErrorMessagesDirective, MtxOption, MatInput, PagedSelectDirective]
 })
 export class DataSourceSelectorComponent implements OnInit {
     private fb = inject(FormBuilder);
@@ -99,8 +94,6 @@ export class DataSourceSelectorComponent implements OnInit {
     // Replaced by initForm() in ngOnInit before the template reads it.
     form = new FormGroup({}) as unknown as DataSourceForm;
     dataSourceClasses = ['Devices', 'Device Groups', 'Exports', 'Locations'];
-
-    searchSubject = new Subject<{ term: string, sourceForm: AbstractControl }>();
 
     deviceGroups: DeviceGroupDisplayModel[] = [];
 
@@ -115,7 +108,6 @@ export class DataSourceSelectorComponent implements OnInit {
     private readonly timeRangeTypeState = signal<string | null | undefined>(undefined);
     private readonly hasExportsState = signal(false);
     private readonly chosenClassesState = signal<string[]>([]);
-    loadingDataSource = false;
 
     get showDataSourceError() {
         return this.showDataSourceErrorState();
@@ -144,12 +136,6 @@ export class DataSourceSelectorComponent implements OnInit {
     get selectedExportsBySource() {
         return this.options.selectedExportsBySource;
     }
-    get scrollDynInitLimit() {
-        return this.options.scrollDynInitLimit;
-    }
-    get scrollDynReloadLimit() {
-        return this.options.scrollDynReloadLimit;
-    }
 
     levels = groupTimeLevels;
     groupTypes: any = [];
@@ -173,7 +159,6 @@ export class DataSourceSelectorComponent implements OnInit {
         this.waitingForDataSourceChange = true;
         this.options.dataSourceConfig = () => this.dataSourceConfig;
         this.initForm();
-        this.initOnSelectSearch();
         this.setupDataSources().pipe(
             concatMap(() => this.loadFieldOptions(this.dataSourceConfig?.exports || [])),
             map((fieldOptions) => {
@@ -238,10 +223,6 @@ export class DataSourceSelectorComponent implements OnInit {
             const sourceExportsControl: SourceGroup = this.fb.group({
                 sourceClass: sourceClass,
                 sourceExports: this.fb.control<string[] | null | undefined>(preSelections.get(sourceClass)?.ids),
-                lastScrollStart: 0,
-                lastScrollEnd: this.scrollDynInitLimit,
-                lastSearch: '',
-                lastOffset: 0,
             });
             this.exportsControlBySource.push(sourceExportsControl);
             this.selectedExportsBySource.set(sourceClass, preSelections.get(sourceClass)?.exports || []);
@@ -363,32 +344,16 @@ export class DataSourceSelectorComponent implements OnInit {
         return this.options.describeCriteria();
     }
 
-    getExports(request: { search?: string, limit?: number, offset?: number }) {
-        return this.options.getExports(request);
-    }
-
-    getDevices(request: { limit: number, offset: number, searchText?: string }) {
-        return this.options.getDevices(request);
-    }
-
-    getDeviceGroups(request: { search?: string, limit: number, offset: number }) {
-        return this.options.getDeviceGroups(request);
-    }
-
-    getLocations(request: { search?: string, limit: number, offset: number }): Observable<unknown> {
-        return this.options.getLocations(request);
-    }
-
     loadFieldOptions(selectedExports: (ChartsExportMeasurementDisplayModel | DeviceInstanceModel | DeviceGroupDisplayModel | LocationDisplayModel)[]) {
         return this.options.loadFieldOptions(selectedExports);
     }
 
-    loadDataSourceOptions(sourceClass: string, limit: number, offset: number, search?: string) {
-        return this.options.loadDataSourceOptions(sourceClass, limit, offset, search);
-    }
+    /** Source of a select whose class is not chosen: it loads nothing until the class is chosen. */
+    readonly idleSource: PagedSelectConfig<any> = { page: () => of({ items: [] }), byIds: () => of([]) };
 
-    getExportOptions(sourceClass: string): any[] {
-        return this.options.getExportOptions(sourceClass);
+    /** The same config object for a class on every call, the select reloads when it changes. */
+    sourceConfig(sourceClass: string): PagedSelectConfig<any> {
+        return this.options.sourceConfig(sourceClass);
     }
 
     updateFieldOptions() {
@@ -510,24 +475,12 @@ export class DataSourceSelectorComponent implements OnInit {
         });
         if (preExports !== undefined && Array.isArray(preExports)) {
             preExports.forEach(exp => {
-                const dataSourceClass = this.getSourceClassFromId(exp.id);
+                const dataSourceClass = sourceClassFromId(exp.id);
                 selections.get(dataSourceClass)?.ids.push(exp.id);
                 selections.get(dataSourceClass)?.exports.push(exp);
             });
         }
         return selections;
-    }
-
-    private getSourceClassFromId(id: string): string {
-        if (id.includes('device-group')) {
-            return 'Device Groups';
-        } else if (id.includes('device')) {
-            return 'Devices';
-        } else if (id.includes('location')) {
-            return 'Locations';
-        } else {
-            return 'Exports';
-        }
     }
 
     sourceIsUsed(sourceForm: AbstractControl) {
@@ -565,88 +518,5 @@ export class DataSourceSelectorComponent implements OnInit {
             allExports = [...allExports, ...value];
         });
         this.form.controls['exports'].patchValue(allExports);
-    }
-
-    onSelectScroll(scroll: { start: number, end: number }, sourceForm: AbstractControl) {
-        // allows to load next bulk of data before reaching the end of list. However sometimes the start and end
-        // given by (scroll) are not accurate and may lead to an unwanted stop in scrolling => use onSelectScrollEnd as backup
-        const sourceClass = this.getSourceClass(sourceForm);
-        const lastStart = sourceForm.get('lastScrollStart')?.value;
-        const lastEnd = sourceForm.get('lastScrollEnd')?.value;
-        const searchTerm: string = sourceForm.get('lastSearch')?.value;
-        const limit = this.scrollDynReloadLimit;
-        const lenOptions = this.options.dataSourceOptions.get(sourceClass)?.length || this.scrollDynInitLimit;
-
-        const noDuplicate = lastStart != scroll.start || lastEnd != scroll.end;
-        const reachingEnd = scroll.end > (lenOptions - limit);
-
-        if (noDuplicate && reachingEnd && !this.loadingDataSource) {
-            this.loadNextOptionsBatch(scroll.start, scroll.end, sourceForm, limit, lenOptions, searchTerm);
-        }
-    }
-
-    onSelectScrollEnd(sourceForm: AbstractControl) {
-        // backup for onSelectScroll
-        const sourceClass = this.getSourceClass(sourceForm);
-        const searchTerm: string = sourceForm.get('lastSearch')?.value;
-        const limit = this.scrollDynReloadLimit;
-        const lenOptions = this.options.dataSourceOptions.get(sourceClass)?.length || this.scrollDynInitLimit;
-
-        this.loadNextOptionsBatch(lenOptions, (lenOptions + this.scrollDynReloadLimit), sourceForm, limit, lenOptions, searchTerm);
-    }
-
-    onSelectClose(sourceForm: AbstractControl) {
-        this.resetDataSourceOptions(sourceForm);
-    }
-
-    initOnSelectSearch() {
-        this.searchSubject.pipe(
-            debounceTime(250),
-            takeUntilDestroyed(this.destroyRef)
-        ).subscribe(({ term, sourceForm }) => {
-            this.resetDataSourceOptions(sourceForm, term);
-        });
-    }
-    onSelectSearch(search: { term: string, items: any[] }, sourceForm: AbstractControl) {
-        this.searchSubject.next({ term: search.term, sourceForm });
-    }
-
-    resetDataSourceOptions(sourceForm: AbstractControl, search: string = '') {
-        const sourceClass = this.getSourceClass(sourceForm);
-        const limit = this.scrollDynInitLimit;
-        const offset = 0;
-        this.loadDataSourceOptions(sourceClass, limit, offset, search).pipe(
-            map(() => {
-                sourceForm.patchValue({
-                    lastScrollStart: 0,
-                    lastScrollEnd: (this.scrollDynInitLimit - this.scrollDynReloadLimit),
-                    lastSearch: search,
-                    lastOffset: 0,
-                });
-            })).subscribe({
-                error: (err) => {
-                    console.log('Could not reload ' + sourceClass + ':' + err);
-                }
-            });
-    }
-
-    loadNextOptionsBatch(scrollStart: number, scrollEnd: number,
-        sourceForm: AbstractControl, limit: number, offset: number, searchTerm: string) {
-        const sourceClass = this.getSourceClass(sourceForm);
-        sourceForm.patchValue({
-            lastScrollStart: scrollStart,
-            lastScrollEnd: scrollEnd,
-        });
-
-        this.loadingDataSource = true;
-        this.loadDataSourceOptions(sourceClass, limit, offset, searchTerm).pipe().subscribe({
-            next: () => {
-                this.loadingDataSource = false;
-            },
-            error: (err) => {
-                console.log('Could not reload ' + sourceClass + ':' + err);
-                this.loadingDataSource = false;
-            }
-        });
     }
 }

@@ -156,7 +156,7 @@ const openForEditing = (
             ...(rendered?.realTemplate ? [provideRouter([{path: 'exports/db', children: []}])] : []),
             { provide: ActivatedRoute, useValue: {snapshot: {paramMap: {get: () => id}}} },
             { provide: PipelineRegistryService, useValue: {getPipelines: () => of([rendered === undefined ? pipeline : {...pipeline, image: rendered.image}])} },
-            { provide: DeviceInstancesService, useValue: {getDeviceInstances: () => of({result: [], total: 0})} },
+            { provide: DeviceInstancesService, useValue: {getDeviceInstances: () => of({result: [], total: 0}), getDeviceListByIds: () => of([])} },
             { provide: DeviceTypeService, useValue: {} },
             {
                 provide: ExportService,

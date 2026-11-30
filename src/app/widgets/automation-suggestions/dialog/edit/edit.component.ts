@@ -22,7 +22,7 @@ import { MatButton } from '@angular/material/button';
 import { MatError, MatFormField, MatLabel } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { MtxSelect } from '@ng-matero/extensions/select';
-import { forkJoin, map, Observable } from 'rxjs';
+import { concatMap, map, Observable, of } from 'rxjs';
 import { DialogHeaderComponent } from 'src/app/core/components/dialog-header/dialog-header.component';
 import { CloseMtxSelectOnScrollDirective } from 'src/app/core/directives/close-mtx-select-on-scroll.directive';
 import { MatErrorMessagesDirective } from 'src/app/core/directives/matError.directive';
@@ -32,26 +32,26 @@ import { DashboardService } from 'src/app/modules/dashboard/shared/dashboard.ser
 import { saveWidgetEdits } from 'src/app/modules/dashboard/shared/save-widget-edits';
 import { SmartServiceInstanceModel } from 'src/app/modules/smart-services/instances/shared/instances.model';
 import { SmartServiceInstanceService } from 'src/app/modules/smart-services/instances/shared/instances.service';
-import { SmartServiceReleasesService } from 'src/app/modules/smart-services/releases/shared/release.service';
 import {
     AUTOMATION_SUGGESTIONS_RELEASE_NAME,
     setSuggestionInstanceId,
     suggestionInstanceId
 } from '../../shared/automation-suggestion.model';
 import { WidgetSpinnerComponent } from '../../../components/widget-spinner/widget-spinner.component';
+import { PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../../core/components/paged-select/paged-select-source';
 
 @Component({
     selector: 'senergy-automation-suggestions-edit',
     templateUrl: './edit.component.html',
     styleUrls: ['./edit.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, WidgetSpinnerComponent, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton]
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, WidgetSpinnerComponent, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton]
 })
 export class AutomationSuggestionsEditComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<AutomationSuggestionsEditComponent>>(MatDialogRef);
     private dashboardService = inject(DashboardService);
     private instanceService = inject(SmartServiceInstanceService);
-    private releasesService = inject(SmartServiceReleasesService);
     private formBuilder = inject(FormBuilder);
 
     userHasUpdateNameAuthorization = false;
@@ -63,7 +63,15 @@ export class AutomationSuggestionsEditComponent implements OnInit {
     dashboardId: string;
     widgetId: string;
     widget: WidgetModel = {} as WidgetModel;
-    instances: SmartServiceInstanceModel[] = [];
+    /** Whether the user has an instance of the release at all; the select and its empty-state text depend on it. */
+    hasInstances = false;
+    instanceSource: PagedSelectConfig<SmartServiceInstanceModel> = {
+        page: (search, limit, offset) =>
+            this.instanceService.getInstances({ limit, offset, search, releaseName: AUTOMATION_SUGGESTIONS_RELEASE_NAME }).pipe(
+                map((resp) => ({ items: resp.instances, total: resp.total })),
+            ),
+        idOf: (instance) => instance.id,
+    };
     ready = false;
 
     constructor() {
@@ -80,18 +88,18 @@ export class AutomationSuggestionsEditComponent implements OnInit {
     }
 
     ngOnInit(): void {
-        forkJoin({
-            instances: this.loadInstances(),
-            widget: this.dashboardService.getWidget(this.dashboardId, this.widgetId),
-        }).subscribe({
-            next: ({ instances, widget }) => {
-                this.instances = instances;
+        this.instanceService.getInstances({ limit: 1, offset: 0, releaseName: AUTOMATION_SUGGESTIONS_RELEASE_NAME }).pipe(
+            map((resp) => (this.hasInstances = resp.instances.length > 0)),
+            concatMap(() => this.dashboardService.getWidget(this.dashboardId, this.widgetId)),
+            concatMap((widget) => {
                 this.widget = widget;
                 const currentId = suggestionInstanceId(widget.properties);
-                this.form.patchValue({
-                    name: widget.name,
-                    instance: instances.find((i) => i.id === currentId) ?? null,
-                });
+                return (currentId ? this.instanceService.getInstance(currentId).pipe(concatMap((instance) => this.ownInstance(instance))) : of(null)).pipe(
+                    map((instance) => this.form.patchValue({ name: widget.name, instance })),
+                );
+            }),
+        ).subscribe({
+            next: () => {
                 this.ready = true;
             },
             error: () => {
@@ -100,18 +108,13 @@ export class AutomationSuggestionsEditComponent implements OnInit {
         });
     }
 
-    /** The user's instances of the release named Automatisierungsvorschläge. */
-    private loadInstances(): Observable<SmartServiceInstanceModel[]> {
-        return forkJoin({
-            releases: this.releasesService.getReleaseList(9999, 0, AUTOMATION_SUGGESTIONS_RELEASE_NAME, 'r', false),
-            instances: this.instanceService.getInstances({ limit: 9999, offset: 0 }),
-        }).pipe(
-            map(({ releases, instances }) => {
-                const releaseIds = new Set(releases.releases
-                    .filter((release) => release.name === AUTOMATION_SUGGESTIONS_RELEASE_NAME)
-                    .map((release) => release.id));
-                return instances.instances.filter((instance) => releaseIds.has(instance.release_id));
-            }),
+    /** The stored instance when it belongs to the release, else null: the select only offers instances of the release. */
+    private ownInstance(instance: SmartServiceInstanceModel | null): Observable<SmartServiceInstanceModel | null> {
+        if (instance === null) {
+            return of(null);
+        }
+        return this.instanceService.getInstances({ limit: 100, offset: 0, search: instance.name, releaseName: AUTOMATION_SUGGESTIONS_RELEASE_NAME }).pipe(
+            map((resp) => (resp.instances.some((i) => i.id === instance.id) ? instance : null)),
         );
     }
 

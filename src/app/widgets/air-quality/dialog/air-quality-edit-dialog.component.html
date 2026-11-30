@@ -199,7 +199,7 @@
                               <mat-form-field>
                                 <mat-label>Device</mat-label>
                                 <mtx-select [(ngModel)]="option.insideDeviceId"
-                                  (ngModelChange)="insideDeviceChanged(option)" [items]="devices"
+                                  (ngModelChange)="insideDeviceChanged(option)" [senergyPagedSelect]="deviceSource"
                                   bindLabel="name" bindValue="id" [disabled]="option.export != null"
                                   appendTo=".ng-select-anchor">
                                 </mtx-select>
@@ -263,7 +263,7 @@
                               <mat-form-field>
                                 <mat-label>Device</mat-label>
                                 <mtx-select [(ngModel)]="option.outsideDeviceId"
-                                  (ngModelChange)="outsideDeviceChanged(option)" [items]="devices"
+                                  (ngModelChange)="outsideDeviceChanged(option)" [senergyPagedSelect]="deviceSource"
                                   bindLabel="name" bindValue="id"
                                   [disabled]="option.outsideExport !== null"
                                   appendTo=".ng-select-anchor">

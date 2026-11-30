@@ -27,10 +27,12 @@ import {DashboardResponseMessageModel} from '../../../modules/dashboard/shared/d
 import { saveWidgetEdits } from '../../../modules/dashboard/shared/save-widget-edits';
 import {CamundaVariable} from '../../../modules/processes/deployments/shared/deployments-definition.model';
 import {checkValueValidator} from './range-slider-edit-dialog.validators';
-import {Observable } from 'rxjs';
+import {map, Observable } from 'rxjs';
 import {rangeValidator} from '../../../core/validators/range.validator';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectDirective } from '../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../core/components/paged-select/paged-select-source';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
 import { MatErrorMessagesDirective } from '../../../core/directives/matError.directive';
@@ -42,7 +44,7 @@ import { DialogHeaderComponent } from '../../../core/components/dialog-header/di
     templateUrl: './range-slider-edit-dialog.component.html',
     styleUrls: ['./range-slider-edit-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton]
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton]
 })
 export class RangeSliderEditDialogComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<RangeSliderEditDialogComponent>>(MatDialogRef);
@@ -66,7 +68,11 @@ export class RangeSliderEditDialogComponent implements OnInit {
         { validators: [checkValueValidator()] },
     );
 
-    deployments: DeploymentsModel[] = [];
+    deploymentSource: PagedSelectConfig<DeploymentsModel> = {
+        page: (search, limit, offset) =>
+            this.deploymentsService.getAllMinimal(search, limit, offset, 'deploymentTime', 'desc', '').pipe(map((items) => ({ items }))),
+        idOf: (deployment) => deployment.id,
+    };
     parametersMap: Map<string, CamundaVariable> = new Map<string, CamundaVariable>();
     parameters: string[] = [];
 
@@ -109,7 +115,6 @@ export class RangeSliderEditDialogComponent implements OnInit {
             this.widget.name = val as string;
         });
         this.getWidgetData();
-        this.initDeployments();
     }
 
     getWidgetData() {
@@ -157,12 +162,6 @@ export class RangeSliderEditDialogComponent implements OnInit {
 
         saveWidgetEdits(obs).subscribe(() => {
             this.dialogRef.close(this.widget);
-        });
-    }
-
-    initDeployments() {
-        this.deploymentsService.getAllMinimal('', 99999, 0, 'deploymentTime', 'desc', '').subscribe((deployments: DeploymentsModel[]) => {
-            this.deployments = deployments;
         });
     }
 

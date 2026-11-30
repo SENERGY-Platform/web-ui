@@ -22,7 +22,7 @@ import { MatDialogModule } from '@angular/material/dialog';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { MtxSelectModule } from '@ng-matero/extensions/select';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 
 import { FilterDialogComponent } from './filter-dialog.component';
 import { FilterDialogResultModel } from './shared/filter-dialog.model';
@@ -84,5 +84,37 @@ describe('FilterDialogComponent', () => {
         component.resetAllFilters();
         expect(component.hasActiveFilter()).toBeFalse();
         expect(component.form.controls['attributeKeys'].value).toEqual([]);
+    });
+
+    it('emits once when a second filter is clicked while the labels of a paged field are loaded', () => {
+        const labels = new Subject<{ id: string; name: string }[]>();
+        const byIds = jasmine.createSpy('byIds').and.returnValue(labels);
+        const pagedFixture = TestBed.createComponent(FilterDialogComponent);
+        const paged = pagedFixture.componentInstance;
+        paged.config = {
+            fields: [{
+                key: 'device', label: 'Device', type: 'select', section: 'Device', value: 'd-1',
+                bindValue: 'id', bindLabel: 'name',
+                source: { page: () => of({ items: [] }), byIds },
+            }],
+        };
+        pagedFixture.detectChanges();
+        // the select itself resolves the label of the stored value; only the calls of filter() count here
+        byIds.calls.reset();
+        const results: FilterDialogResultModel[] = [];
+        paged.filterEvent.subscribe(r => results.push(r));
+
+        paged.filter();
+        paged.filter();
+        expect(byIds).toHaveBeenCalledTimes(1);
+        expect(results.length).toBe(0);
+
+        labels.next([{ id: 'd-1', name: 'Device One' }]);
+        labels.complete();
+        expect(results.length).toBe(1);
+        expect(results[0].labels['device']).toEqual(['Device One']);
+
+        paged.filter();
+        expect(byIds).toHaveBeenCalledTimes(2);
     });
 });

@@ -39,10 +39,7 @@
                 <mtx-select formControlName="sourceExports" [multiple]="true" [hideSelected]="false"
                   closeOnSelect="false" virtualScroll="true" placeholder="Type to search"
                   bindLabel="display_name" bindValue="id"
-                  [items]="getExportOptions(getSourceClass(sourceForm))"
-                  (scroll)="onSelectScroll($event, sourceForm)"
-                  (scrollToEnd)="onSelectScrollEnd(sourceForm)"
-                  (search)="onSelectSearch($event, sourceForm)" (close)="onSelectClose(sourceForm)" appendTo=".ng-select-anchor">
+                  [senergyPagedSelect]="sourceIsUsed(sourceForm) ? sourceConfig(getSourceClass(sourceForm)) : idleSource" appendTo=".ng-select-anchor">
                 </mtx-select>
               </mat-form-field>
             </div>

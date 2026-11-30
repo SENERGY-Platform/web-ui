@@ -22,13 +22,15 @@ import { MAT_DIALOG_DATA, MatDialogActions, MatDialogContent, MatDialogRef } fro
 import { MatButton } from '@angular/material/button';
 import { MatError, MatFormField, MatHint, MatLabel } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
-import { takeUntil } from 'rxjs/operators';
+import { filter, map, switchMap, takeUntil } from 'rxjs/operators';
 import { MtxSelect } from '@ng-matero/extensions/select';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { DialogHeaderComponent } from '../../../../core/components/dialog-header/dialog-header.component';
 import { MatErrorMessagesDirective } from '../../../../core/directives/matError.directive';
 import { CloseMtxSelectOnScrollDirective } from '../../../../core/directives/close-mtx-select-on-scroll.directive';
 import { DeviceInstancesService } from '../../device-instances/shared/device-instances.service';
+import { DeviceInstanceModel } from '../../device-instances/shared/device-instances.model';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
 import { toRfc3339Seconds } from '../../../environments/shared/environments-datetime';
 import { DeviceTypeService } from '../../../metadata/device-types-overview/shared/device-type.service';
 import { MeterColumn, ReadingRow, meterColumnsOf, readingRowsError, rowsFor, toReadings } from '../shared/meter-columns';
@@ -43,6 +45,16 @@ function untilAfterFrom(control: AbstractControl): ValidationErrors | null {
         return null;
     }
     return new Date(until).getTime() > new Date(from).getTime() ? null : { untilBeforeFrom: true };
+}
+
+interface DeviceOption {
+    id: string;
+    label: string;
+    deviceTypeId: string;
+}
+
+function toDeviceOption(device: DeviceInstanceModel): DeviceOption {
+    return { id: device.id, label: device.display_name || device.name || device.id, deviceTypeId: device.device_type_id };
 }
 
 /** Asks for the device and the period of a new link; closes with a ThingDeviceLinkCreateModel or undefined. */
@@ -64,6 +76,7 @@ function untilAfterFrom(control: AbstractControl): ValidationErrors | null {
         MatError,
         MatInput,
         MtxSelect,
+        PagedSelectDirective,
         MatErrorMessagesDirective,
         MatButton,
         ThingReadingsEditorComponent,
@@ -78,7 +91,13 @@ export class ThingsDeviceLinkDialogComponent implements OnInit {
     private data = inject<{ meter?: boolean } | null>(MAT_DIALOG_DATA, { optional: true });
 
     meter = this.data?.meter === true;
-    devices: { id: string; label: string; deviceTypeId: string }[] = [];
+    /** The device select loads its options page by page; a selected device outside the loaded pages comes by id. */
+    devicesSource: PagedSelectConfig<DeviceOption> = {
+        page: (search, limit, offset) => this.deviceInstancesService
+            .getDeviceInstances({ limit, offset, searchText: search })
+            .pipe(map(devices => ({ items: (devices.result || []).map(toDeviceOption), total: devices.total }))),
+        byIds: ids => this.deviceInstancesService.getDeviceListByIds(ids).pipe(map(devices => devices.map(toDeviceOption))),
+    };
     columns: MeterColumn[] = [];
     rows: ReadingRow[] = [];
     /** The energy columns of the chosen device are known; otherwise service and column are entered by hand. */
@@ -94,16 +113,6 @@ export class ThingsDeviceLinkDialogComponent implements OnInit {
 
     ngOnInit(): void {
         this.form.controls.from.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(() => this.form.controls.until.updateValueAndValidity());
-        this.deviceInstancesService
-            .getDeviceInstances({ limit: 9999, offset: 0 })
-            .pipe(takeUntilDestroyed(this.destroyRef))
-            .subscribe((devices) => {
-                this.devices = (devices.result || []).map((d) => ({
-                    id: d.id,
-                    label: d.display_name || d.name || d.id,
-                    deviceTypeId: d.device_type_id,
-                }));
-            });
         this.form.controls.device_id.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((id) => this.loadColumns(id));
     }
 
@@ -113,13 +122,18 @@ export class ThingsDeviceLinkDialogComponent implements OnInit {
         this.columns = [];
         this.rows = [];
         this.columnsKnown = false;
-        const device = this.devices.find((d) => d.id === deviceId);
-        if (!this.meter || !device) {
+        if (!this.meter || !deviceId) {
             return;
         }
-        this.deviceTypeService
-            .getDeviceType(device.deviceTypeId)
-            .pipe(takeUntil(this.columnLoad$), takeUntilDestroyed(this.destroyRef))
+        this.deviceInstancesService
+            .getDeviceListByIds([deviceId])
+            .pipe(
+                map((devices) => devices[0]),
+                filter((device): device is DeviceInstanceModel => device !== undefined),
+                switchMap((device) => this.deviceTypeService.getDeviceType(device.device_type_id)),
+                takeUntil(this.columnLoad$),
+                takeUntilDestroyed(this.destroyRef),
+            )
             .subscribe((deviceType) => {
                 this.columns = meterColumnsOf(deviceType, (o) => this.deviceTypeService.getValuePathsAndContentVariables(o.content_variable));
                 this.columnsKnown = this.columns.length > 0;

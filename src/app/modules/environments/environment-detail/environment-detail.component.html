@@ -202,7 +202,7 @@
                                 }
                                 @if (entry.source.kind === 'dataset') {
                                   <senergy-environments-dataset-editor [dataset]="entry.source.dataset!"
-                                    [datasets]="datasets" [exports]="exports"
+                                    [datasets]="datasets"
                                     [platformDeviceName]="entry.source.dataset?.ref ? (platformDeviceNames.get(entry.source.dataset!.ref!) || entry.source.dataset!.ref) : ''"
                                     [serviceOptions]="platformServiceOptions(entry.source.dataset!)"
                                     [columnOptions]="platformColumnOptions(entry.source.dataset!)"
@@ -452,7 +452,7 @@
                         </senergy-environments-profile-editor>
                       }
                       @case ('dataset') {
-                        <senergy-environments-dataset-editor [dataset]="selectedChannel!.source!.dataset!" [datasets]="datasets" [exports]="exports"
+                        <senergy-environments-dataset-editor [dataset]="selectedChannel!.source!.dataset!" [datasets]="datasets"
                           [platformDeviceName]="selectedChannel!.source!.dataset!.ref ? (platformDeviceNames.get(selectedChannel!.source!.dataset!.ref) || selectedChannel!.source!.dataset!.ref) : ''"
                           [serviceOptions]="platformServiceOptions(selectedChannel!.source!.dataset!)"
                           [columnOptions]="platformColumnOptions(selectedChannel!.source!.dataset!)"

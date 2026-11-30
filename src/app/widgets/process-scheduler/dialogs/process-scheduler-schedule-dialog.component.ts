@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
+import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
 import { DialogHeaderComponent } from '../../../core/components/dialog-header/dialog-header.component';
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
 import { WidgetModel } from '../../../modules/dashboard/shared/dashboard-widget.model';
@@ -26,6 +26,9 @@ import { ProcessSchedulerWidgetModel } from '../shared/process-scheduler-widget.
 import { CronConverterService } from '../shared/cron-converter.service';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectDirective } from '../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../core/components/paged-select/paged-select-source';
+import { forkJoin, map } from 'rxjs';
 import { MatSlideToggle } from '@angular/material/slide-toggle';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
@@ -38,9 +41,9 @@ import { MatButton } from '@angular/material/button';
     templateUrl: './process-scheduler-schedule-dialog.component.html',
     styleUrls: ['./process-scheduler-schedule-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, FormsModule, ReactiveFormsModule, MatSlideToggle, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MatCheckbox, MtxSelect, MatDialogActions, MatButton]
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, FormsModule, ReactiveFormsModule, MatSlideToggle, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MatCheckbox, MtxSelect, MatDialogActions, MatButton]
 })
-export class ProcessSchedulerScheduleDialogComponent implements OnInit {
+export class ProcessSchedulerScheduleDialogComponent {
     private dialogRef = inject<MatDialogRef<ProcessSchedulerScheduleDialogComponent>>(MatDialogRef);
     private deploymentsService = inject(DeploymentsService);
     private cronConverterService = inject(CronConverterService);
@@ -63,7 +66,15 @@ export class ProcessSchedulerScheduleDialogComponent implements OnInit {
     });
 
     widget: WidgetModel = {} as WidgetModel;
-    deployments: DeploymentsModel[] = [];
+    deploymentSource: PagedSelectConfig<DeploymentsModel> = {
+        page: (search, limit, offset) =>
+            this.deploymentsService.getAll(search, limit, offset, 'deploymentTime', 'desc', '').pipe(map((items) => ({ items }))),
+        byIds: (ids) =>
+            forkJoin(ids.map((id) => this.deploymentsService.getDeploymentOfNetworks(id))).pipe(
+                map((deployments) => deployments.filter((deployment): deployment is DeploymentsModel => !!deployment)),
+            ),
+        idOf: (deployment) => deployment.id,
+    };
 
     constructor() {
         const data = inject<ProcessSchedulerWidgetModel | null>(MAT_DIALOG_DATA);
@@ -78,12 +89,6 @@ export class ProcessSchedulerScheduleDialogComponent implements OnInit {
                 enable: !data.disabled,
             });
         }
-    }
-
-    ngOnInit() {
-        this.deploymentsService.getAll('', 99999, 0, 'deploymentTime', 'desc', '').subscribe((deployments: DeploymentsModel[]) => {
-            this.deployments = deployments;
-        });
     }
 
     daySelected(): boolean {

@@ -24,12 +24,14 @@ import { BpmnElement } from '../../../../processes/designer/shared/designer.mode
 import { FunctionsPermSearchModel } from '../../../../metadata/functions/shared/functions-perm-search.model';
 import { FunctionsService } from '../../../../metadata/functions/shared/functions.service';
 import { DeviceClassesService } from '../../../../metadata/device-classes/shared/device-classes.service';
+import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
 import { DeviceTypeService } from '../../../../metadata/device-types-overview/shared/device-type.service';
 import {
     DeviceTypeAspectModel,
     DeviceTypeAspectNodeModel,
     DeviceTypeCharacteristicsModel,
     DeviceTypeDeviceClassModel,
+    DeviceTypeFunctionModel,
 } from '../../../../metadata/device-types-overview/shared/device-type.model';
 import { CharacteristicsService } from '../../../../metadata/characteristics/shared/characteristics.service';
 import { AbstractControl, ValidationErrors, FormsModule } from '@angular/forms';
@@ -58,12 +60,15 @@ import { AspectSelectComponent } from '../../../../../core/components/aspect-sel
 import { MatButton, MatIconButton } from '@angular/material/button';
 import { MatRadioGroup, MatRadioButton } from '@angular/material/radio';
 import { MatIcon } from '@angular/material/icon';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../../core/components/paged-select/paged-select.directive';
+import { forkJoin } from 'rxjs';
+import { map } from 'rxjs/operators';
 
 @Component({
     templateUrl: './edit-smart-service-input-dialog.component.html',
     styleUrls: ['./edit-smart-service-input-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, MatExpansionPanelDescription, MatFormField, MatLabel, MatInput, FormsModule, GenericValidator, MatError, MatErrorMessagesDirective, MatCheckbox, MatTooltip, MtxSelect, MtxOption, MatDivider, AspectSelectComponent, MatButton, MatRadioGroup, MatRadioButton, MatIconButton, MatSuffix, MatIcon, MatDialogActions]
+    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, MatExpansionPanelDescription, MatFormField, MatLabel, MatInput, FormsModule, GenericValidator, MatError, MatErrorMessagesDirective, MatCheckbox, MatTooltip, MtxSelect, MtxOption, MatDivider, AspectSelectComponent, MatButton, MatRadioGroup, MatRadioButton, MatIconButton, MatSuffix, MatIcon, MatDialogActions, PagedSelectDirective]
 })
 export class EditSmartServiceInputDialogComponent {
     private dialogRef = inject<MatDialogRef<EditSmartServiceInputDialogComponent>>(MatDialogRef);
@@ -71,6 +76,7 @@ export class EditSmartServiceInputDialogComponent {
     private deviceTypesService = inject(DeviceTypeService);
     private deviceClassService = inject(DeviceClassesService);
     private characteristicsService = inject(CharacteristicsService);
+    private deviceGroupsService = inject(DeviceGroupsService);
     private dialogParams = inject<{
         info: SmartServiceInputsDescription;
         element: BpmnElement;
@@ -78,27 +84,44 @@ export class EditSmartServiceInputDialogComponent {
 
     abstract: AbstractSmartServiceInput[] = [];
 
+    /*
+     * Functions and device classes the criteria refer to, for their labels. Not the whole list: a name is
+     * fetched by id once a criteria refers to it, and a picked one is fetched when it is picked.
+     */
     functions: (FunctionsPermSearchModel | { id?: string; name: string })[] = [];
     deviceClasses: (DeviceTypeDeviceClassModel | { id?: string; name: string })[] = [];
+    private requestedFunctions = new Set<string>();
+    private requestedDeviceClasses = new Set<string>();
+
+    functionSource: PagedSelectConfig<DeviceTypeFunctionModel> = {
+        page: (search, limit, offset) => this.functionsService.getFunctions(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        byIds: ids => forkJoin(ids.map(id => this.functionsService.getFunction(id)))
+            .pipe(map(functions => functions.filter((f): f is DeviceTypeFunctionModel => f !== null))),
+    };
+    deviceClassSource: PagedSelectConfig<DeviceTypeDeviceClassModel> = {
+        page: (search, limit, offset) => this.deviceClassService.getDeviceClasses(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        byIds: ids => this.deviceGroupsService.getDeviceClassListByIds(ids),
+    };
+    characteristicSource: PagedSelectConfig<DeviceTypeCharacteristicsModel> = {
+        page: (search, limit, offset) => this.characteristicsService.getCharacteristics(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        byIds: ids => this.characteristicsService.getCharacteristics('', ids.length, 0, 'name', 'asc', ids)
+            .pipe(map(value => value.result)),
+    };
+
     aspects: DeviceTypeAspectModel[] = [];
     private aspectNames = new Map<string, string>();
     private classified = new Map<string, AspectClassification>();
 
-    characteristics: DeviceTypeCharacteristicsModel[] = [];
-
     constructor() {
         const dialogParams = this.dialogParams;
 
-        this.characteristicsService.getCharacteristics('', 9999, 0, 'name', 'asc').subscribe(value => {
-            this.characteristics = value.result;
-        });
-        this.functionsService.getFunctions('', 9999, 0, 'name', 'asc').subscribe(value => {
-            this.functions = value.result;
-        });
-        this.deviceClassService.getDeviceClasses('', 9999, 0, 'name', 'asc').subscribe(value => {
-            this.deviceClasses = value.result;
-        });
         this.setAbstractByDescription(dialogParams.info);
+        const storedCriteria = this.abstract.flatMap((input) => (Array.isArray(input.criteria_list) ? input.criteria_list : []));
+        this.nameFunctions(storedCriteria.map((criteria) => criteria?.function_id));
+        this.nameDeviceClasses(storedCriteria.map((criteria) => criteria?.device_class_id));
         this.deviceTypesService.getAspectNodesWithFunctionOfDevicesOnly().subscribe((nodes: DeviceTypeAspectNodeModel[]) => {
             this.aspectNames = new Map(nodes.map((node) => [node.id, node.name]));
             // offered under its id rather than dropped: ok() writes every criteria back, edited or not
@@ -215,6 +238,30 @@ export class EditSmartServiceInputDialogComponent {
 
     compareById(a: any, b: any): boolean {
         return a && b && a.id === b.id;
+    }
+
+    /** Fetches the names of the functions not yet known, for the criteria labels. */
+    nameFunctions(ids: (string | null | undefined)[]): void {
+        const missing = [...new Set(ids)].filter((id): id is string => !!id && !this.requestedFunctions.has(id) && !this.functions.some((f) => f.id === id));
+        if (missing.length === 0) {
+            return;
+        }
+        missing.forEach((id) => this.requestedFunctions.add(id));
+        forkJoin(missing.map((id) => this.functionsService.getFunction(id))).subscribe((found) => {
+            this.functions = [...this.functions, ...found.filter((f): f is DeviceTypeFunctionModel => f !== null)];
+        });
+    }
+
+    /** Fetches the names of the device classes not yet known, for the criteria labels. */
+    nameDeviceClasses(ids: (string | null | undefined)[]): void {
+        const missing = [...new Set(ids)].filter((id): id is string => !!id && !this.requestedDeviceClasses.has(id) && !this.deviceClasses.some((c) => c.id === id));
+        if (missing.length === 0) {
+            return;
+        }
+        missing.forEach((id) => this.requestedDeviceClasses.add(id));
+        this.deviceGroupsService.getDeviceClassListByIds(missing).subscribe((found) => {
+            this.deviceClasses = [...this.deviceClasses, ...found];
+        });
     }
 
     setAspects(criteria: SmartServiceCriteria, aspectIds: string[] | null) {

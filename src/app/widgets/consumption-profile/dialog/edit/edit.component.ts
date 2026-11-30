@@ -17,7 +17,7 @@
 import { Component, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { FormBuilder, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
-import { concatMap, Observable, map } from 'rxjs';
+import { Observable, map, concatMap } from 'rxjs';
 import { DashboardResponseMessageModel } from 'src/app/modules/dashboard/shared/dashboard-response-message.model';
 import { saveWidgetEdits } from 'src/app/modules/dashboard/shared/save-widget-edits';
 import { WidgetModel } from 'src/app/modules/dashboard/shared/dashboard-widget.model';
@@ -27,6 +27,8 @@ import { ExportService } from 'src/app/modules/exports/shared/export.service';
 import { ConsumptionProfileProperties } from '../../shared/consumption-profile.model';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
+import { PagedSelectConfig } from '../../../../core/components/paged-select/paged-select-source';
 import { WidgetSpinnerComponent } from '../../../components/widget-spinner/widget-spinner.component';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
@@ -40,7 +42,7 @@ import { DialogHeaderComponent } from '../../../../core/components/dialog-header
     templateUrl: './edit.component.html',
     styleUrls: ['./edit.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, WidgetSpinnerComponent, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton]
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, PagedSelectDirective, WidgetSpinnerComponent, FormsModule, ReactiveFormsModule, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton]
 })
 export class ConsumptionProfileEditComponent implements OnInit {
     private dialogRef = inject<MatDialogRef<ConsumptionProfileEditComponent>>(MatDialogRef);
@@ -57,7 +59,7 @@ export class ConsumptionProfileEditComponent implements OnInit {
     dashboardId: string;
     widgetId: string;
     widget: WidgetModel = {} as WidgetModel;
-    exports: ExportModel[] = [];
+    exportSource: PagedSelectConfig<ExportModel> = this.exportService.exportSelectSource();
     ready = false;
 
     constructor() {
@@ -79,12 +81,7 @@ export class ConsumptionProfileEditComponent implements OnInit {
     }
 
     ngOnInit() {
-        this.exportService.getAvailableExports().pipe(
-            concatMap((exports) => {
-                this.exports = exports;
-                return this.getWidgetData();
-            })
-        ).subscribe({
+        this.getWidgetData().subscribe({
             next: (_) => {
                 this.ready = true;
             },
@@ -97,14 +94,18 @@ export class ConsumptionProfileEditComponent implements OnInit {
 
     getWidgetData(): Observable<WidgetModel> {
         return this.dashboardService.getWidget(this.dashboardId, this.widgetId).pipe(
-            map((widget: WidgetModel) => {
+            concatMap((widget: WidgetModel) => {
                 this.widget = widget;
-                const exportElement = this.exports.find((availableExport) => availableExport.ID === this.widget.properties.consumptionProfile?.exportID);
-                this.form.patchValue({
-                    name: widget.name,
-                    export: exportElement,
-                });
-                return widget;
+                const exportId = this.widget.properties.consumptionProfile?.exportID;
+                return this.exportService.getAvailableExportsByIds(exportId ? [exportId] : []).pipe(
+                    map((exports) => {
+                        this.form.patchValue({
+                            name: widget.name,
+                            export: exports[0],
+                        });
+                        return widget;
+                    })
+                );
             })
         );
     }

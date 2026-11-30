@@ -235,7 +235,7 @@
                         <ng-container formGroupName="deviceGroup">
                           <mat-form-field>
                             <mat-label>Device Group</mat-label>
-                            <mtx-select placeholder="Choose Device Group" [items]="deviceGroups"
+                            <mtx-select placeholder="Choose Device Group" [senergyPagedSelect]="deviceGroupSource"
                               formControlName="deviceGroupId" bindLabel="name" bindValue="id"
                               appendTo=".ng-select-anchor">
                             </mtx-select>

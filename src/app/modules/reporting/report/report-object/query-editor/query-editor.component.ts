@@ -17,7 +17,7 @@
 import { Component, Input, OnChanges, OnDestroy, OnInit, SimpleChanges, ChangeDetectionStrategy, inject } from '@angular/core';
 import { AbstractControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { MatDialog } from '@angular/material/dialog';
-import { Observable, Subject, map, of, switchMap, takeUntil } from 'rxjs';
+import { Observable, Subject, Subscription, map, of, switchMap, takeUntil } from 'rxjs';
 import { DeviceInstanceModel } from '../../../../devices/device-instances/shared/device-instances.model';
 import {
     DeviceTypeAspectNodeModel,
@@ -31,6 +31,8 @@ import {
 import { DeviceTypeService } from '../../../../metadata/device-types-overview/shared/device-type.service';
 import { DeviceGroupCriteriaModel, DeviceGroupDisplayModel } from '../../../../devices/device-groups/shared/device-groups.model';
 import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
+import { DeviceInstancesService } from '../../../../devices/device-instances/shared/device-instances.service';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../../core/components/paged-select/paged-select.directive';
 import { FunctionsService } from '../../../../metadata/functions/shared/functions.service';
 import { ErrorHandlerService } from '../../../../../core/services/error-handler.service';
 import { ExportDataService } from '../../../../../widgets/shared/export-data.service';
@@ -175,11 +177,12 @@ function combine(values: number[], aggregation: 'sum' | 'mean'): number | null {
     templateUrl: './query-editor.component.html',
     styleUrls: ['./query-editor.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, ReactiveFormsModule, MatIconButton, MatTooltip, MatIcon, MatButtonToggleGroup, MatButtonToggle, MatFormField, MatLabel, MtxSelect, MatError, MatErrorMessagesDirective, MatCheckbox, MtxOption, MatHint, MatInput, MatDatepickerInput, MatDatepickerToggle, MatSuffix, MatDatepicker, MatButton]
+    imports: [FormsModule, ReactiveFormsModule, MatIconButton, MatTooltip, MatIcon, MatButtonToggleGroup, MatButtonToggle, MatFormField, MatLabel, MtxSelect, PagedSelectDirective, MatError, MatErrorMessagesDirective, MatCheckbox, MtxOption, MatHint, MatInput, MatDatepickerInput, MatDatepickerToggle, MatSuffix, MatDatepicker, MatButton]
 })
 export class QueryEditorComponent implements OnInit, OnChanges, OnDestroy {
     private deviceTypeService = inject(DeviceTypeService);
     private deviceGroupsService = inject(DeviceGroupsService);
+    private deviceInstanceService = inject(DeviceInstancesService);
     private functionsService = inject(FunctionsService);
     private exportDataService = inject(ExportDataService);
     private errorService = inject(ErrorHandlerService);
@@ -187,8 +190,6 @@ export class QueryEditorComponent implements OnInit, OnChanges, OnDestroy {
 
 
     @Input() form!: DynamicFormGroup;
-    @Input() allDevices: DeviceInstanceModel[] = [];
-    @Input() allDeviceGroups: DeviceGroupDisplayModel[] = [];
     /** The value type of the report object this query belongs to, e.g. 'array'; controls whether per-device mode is offered. */
     @Input() valueType = '';
 
@@ -196,9 +197,18 @@ export class QueryEditorComponent implements OnInit, OnChanges, OnDestroy {
     servicePaths: string[] = [];
     /** Criteria of the selected device group, in the order the group defines them. */
     groupCriteria: DeviceGroupCriteriaModel[] = [];
-    /** The groups offered for selection; a field rather than a getter, so the select does not get a new array per check. */
-    deviceGroupOptions: DeviceGroupDisplayModel[] = [];
+    /** The devices offered for selection, one page per request. */
+    devicesSource: PagedSelectConfig<DeviceInstanceModel> = {
+        page: (search, limit, offset) => this.deviceInstanceService
+            .getDeviceInstances({ limit, offset, searchText: search })
+            .pipe(map((devices) => ({ items: devices.result, total: devices.total }))),
+        byIds: (ids) => this.deviceInstanceService.getDeviceListByIds(ids),
+    };
     showGeneratedGroups = false;
+    /** The groups offered for selection, one page per request; replaced when the generated groups are shown or hidden. */
+    deviceGroupsSource: PagedSelectConfig<DeviceGroupDisplayModel> = this.groupsSource(false);
+    /** The load of the selected group, which gives the criteria; a newer selection cancels it. */
+    private groupLoad?: Subscription;
     previewRunning = false;
     showAdvanced = false;
 
@@ -241,26 +251,26 @@ export class QueryEditorComponent implements OnInit, OnChanges, OnDestroy {
     ngOnChanges(changes: SimpleChanges) {
         if (changes['form'] !== undefined && !changes['form'].firstChange) {
             this.bindForm();
-        } else if (changes['allDeviceGroups'] !== undefined && !changes['allDeviceGroups'].firstChange) {
-            // the groups load asynchronously, so a restored group may only find its criteria now
-            this.updateGroupCriteria(false);
-            this.updateDeviceGroupOptions();
         }
-    }
-
-    setShowGeneratedGroups(show: boolean) {
-        this.showGeneratedGroups = show;
-        this.updateDeviceGroupOptions();
     }
 
     /**
      * Groups a device generated for itself are listed only on request, like device-repository's ignore-generated
      * filter. The selected group is always listed, so a loaded report still shows it.
      */
-    private updateDeviceGroupOptions() {
-        const selected = this.control('deviceGroupId').value;
-        this.deviceGroupOptions = this.allDeviceGroups.filter((g: DeviceGroupDisplayModel) =>
-            this.showGeneratedGroups || !g.auto_generated_by_device || g.id === selected);
+    setShowGeneratedGroups(show: boolean) {
+        this.showGeneratedGroups = show;
+        this.deviceGroupsSource = this.groupsSource(show);
+    }
+
+    private groupsSource(showGeneratedGroups: boolean): PagedSelectConfig<DeviceGroupDisplayModel> {
+        return {
+            page: (search, limit, offset) => (showGeneratedGroups
+                ? this.deviceGroupsService.getDeviceGroups(search, limit, offset, 'name', 'asc')
+                : this.deviceGroupsService.getDeviceGroupsWithoutGenerated(search, limit, offset, 'name', 'asc')
+            ).pipe(map((groups) => ({ items: groups.result, total: groups.total }))),
+            byIds: (ids) => this.deviceGroupsService.getDeviceGroupListByIds(ids),
+        };
     }
 
     ngOnDestroy() {
@@ -273,7 +283,6 @@ export class QueryEditorComponent implements OnInit, OnChanges, OnDestroy {
         this.deviceType = EMPTY_DEVICE_TYPE;
         this.servicePaths = [];
         this.groupCriteria = [];
-        this.updateDeviceGroupOptions();
         // takeUntil comes last so that a device type still loading for the previous form is cancelled too
         this.control('device').valueChanges.pipe(
             switchMap((deviceId: string | null) => {
@@ -366,8 +375,18 @@ export class QueryEditorComponent implements OnInit, OnChanges, OnDestroy {
      * selected criteria is only dropped if the new group does not offer it, so that reloading a report keeps it.
      */
     private updateGroupCriteria(dropUnknownCriteria: boolean) {
-        const groupId = this.control('deviceGroupId').value;
-        const group = this.allDeviceGroups.find((g: DeviceGroupDisplayModel) => g.id === groupId);
+        const groupId: string | null = this.control('deviceGroupId').value;
+        this.groupLoad?.unsubscribe();
+        if (!groupId) {
+            this.applyGroupCriteria(undefined, dropUnknownCriteria);
+            return;
+        }
+        // the group comes by id: the select lists only a page of the groups
+        this.groupLoad = this.deviceGroupsService.getDeviceGroupListByIds([groupId]).pipe(takeUntil(this.formChange))
+            .subscribe((groups) => this.applyGroupCriteria(groups.find((g) => g.id === groupId), dropUnknownCriteria));
+    }
+
+    private applyGroupCriteria(group: DeviceGroupDisplayModel | undefined, dropUnknownCriteria: boolean) {
         this.groupCriteria = foldSingleAspectCriteria(group?.criteria || []);
         this.loadCriteriaLabels(this.groupCriteria);
         const criteria = this.control('criteria').value;
@@ -415,10 +434,12 @@ export class QueryEditorComponent implements OnInit, OnChanges, OnDestroy {
      */
     previewQuery() {
         this.previewRunning = true;
-        this.exportDataService.queryTimescaleV2([this.buildPreviewQuery()]).subscribe({
-            next: (resp) => {
+        this.exportDataService.queryTimescaleV2([this.buildPreviewQuery()]).pipe(
+            switchMap((resp) => this.deviceNames(resp || []).pipe(map((names) => ({ resp, names })))),
+        ).subscribe({
+            next: ({ resp, names }) => {
                 this.previewRunning = false;
-                const rows = this.collectPreviewRows(resp || []);
+                const rows = this.collectPreviewRows(resp || [], names);
                 if (rows.length === 0) {
                     this.errorService.showErrorInSnackBar('Preview: query returned no data');
                     return;
@@ -439,11 +460,23 @@ export class QueryEditorComponent implements OnInit, OnChanges, OnDestroy {
         return device.display_name || device.name;
     }
 
+    /** The names of the devices a per-device preview lists, by id. The other previews name no device. */
+    private deviceNames(resp: { deviceId?: string }[]): Observable<Map<string, string>> {
+        const perDevice = this.source === 'group' && this.control('deviceGroupMode').value !== 'aggregate';
+        const ids = perDevice ? [...new Set(resp.map((element) => element.deviceId ?? ''))].filter((id) => id !== '') : [];
+        if (ids.length === 0) {
+            return of(new Map());
+        }
+        return this.deviceInstanceService.getDeviceListByIds(ids).pipe(
+            map((devices) => new Map<string, string>(devices.map((device): [string, string] => [device.id, this.getDeviceName(device)]))),
+        );
+    }
+
     /**
      * Rows of the preview. A device group query answers with one response element per device, each prepended with
      * the device so the rows of different devices stay distinguishable; a single-device query keeps its one element.
      */
-    private collectPreviewRows(resp: { deviceId?: string; data: any[][][] }[]): any[][] {
+    private collectPreviewRows(resp: { deviceId?: string; data: any[][][] }[], names: Map<string, string>): any[][] {
         if (this.source !== 'group') {
             return resp?.[0]?.data?.[0] || [];
         }
@@ -461,12 +494,7 @@ export class QueryEditorComponent implements OnInit, OnChanges, OnDestroy {
             );
         }
         return resp.flatMap((element: { deviceId?: string; data: any[][][] }) =>
-            (element.data?.[0] || []).map((row: any[]) => [this.deviceLabel(element.deviceId), ...row]));
-    }
-
-    private deviceLabel(deviceId: string | undefined): string {
-        const device = this.allDevices.find((d: DeviceInstanceModel) => d.id === deviceId);
-        return device !== undefined ? this.getDeviceName(device) : (deviceId || '');
+            (element.data?.[0] || []).map((row: any[]) => [names.get(element.deviceId ?? '') ?? element.deviceId ?? '', ...row]));
     }
 
     private buildPreviewQuery(): QueriesRequestV2ElementTimescaleModel {
@@ -482,15 +510,23 @@ export class QueryEditorComponent implements OnInit, OnChanges, OnDestroy {
     }
 
     private loadDeviceType(deviceId: string | null): Observable<DeviceTypeModel> {
-        const device = this.allDevices.find((d: DeviceInstanceModel) => d.id === deviceId);
-        if (device === undefined) {
+        if (!deviceId) {
             return of(EMPTY_DEVICE_TYPE);
         }
-        return this.deviceTypeService.getDeviceType(device.device_type_id).pipe(
-            map((resp: DeviceTypeModel | null) => {
-                this.deviceType = resp !== null ? resp : EMPTY_DEVICE_TYPE;
-                return this.deviceType;
-            })
+        // the device comes by id: the select lists only a page of the devices
+        return this.deviceInstanceService.getDeviceListByIds([deviceId]).pipe(
+            switchMap((devices) => {
+                const device = devices.find((d: DeviceInstanceModel) => d.id === deviceId);
+                if (device === undefined) {
+                    return of(EMPTY_DEVICE_TYPE);
+                }
+                return this.deviceTypeService.getDeviceType(device.device_type_id).pipe(
+                    map((resp: DeviceTypeModel | null) => {
+                        this.deviceType = resp !== null ? resp : EMPTY_DEVICE_TYPE;
+                        return this.deviceType;
+                    })
+                );
+            }),
         );
     }
 

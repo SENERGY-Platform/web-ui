@@ -20,7 +20,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { AbstractControl, FormArray, FormControl, FormGroup, NonNullableFormBuilder, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { DialogHeaderComponent } from '../../../core/components/dialog-header/dialog-header.component';
 import { MatDialogRef, MAT_DIALOG_DATA, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
-import { Observable, Subscription, concatMap, debounceTime, distinctUntilChanged, forkJoin, map, of, switchMap } from 'rxjs';
+import { Observable, concatMap, debounceTime, distinctUntilChanged, forkJoin, map, of, switchMap } from 'rxjs';
 import { ErrorHandlerService } from 'src/app/core/services/error-handler.service';
 import { DashboardResponseMessageModel } from 'src/app/modules/dashboard/shared/dashboard-response-message.model';
 import { WidgetModel } from 'src/app/modules/dashboard/shared/dashboard-widget.model';
@@ -56,6 +56,7 @@ import { ConceptsService } from 'src/app/modules/metadata/concepts/shared/concep
 import { ImageCroppedEvent, ImageCropperComponent } from 'ngx-image-cropper';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../core/components/paged-select/paged-select.directive';
 import { WidgetSpinnerComponent } from '../../components/widget-spinner/widget-spinner.component';
 import { MatFormField, MatLabel, MatError, MatHint } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
@@ -81,7 +82,7 @@ import { MatOption } from '@angular/material/core';
     templateUrl: './floorplan-edit-dialog.component.html',
     styleUrl: './floorplan-edit-dialog.component.css',
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, WidgetSpinnerComponent, MatFormField, MatLabel, MatInput, FormsModule, ReactiveFormsModule, MatError, MatErrorMessagesDirective, MatCheckbox, MatIconButton, MatIcon, ImageCropperComponent, NgClass, MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, MatExpansionPanelDescription, MatExpansionPanelContent, MatTooltip, MtxSelect, MtxOption, MatHint, MtxSelectLabelTemplate, MtxSelectOptionTemplate, ColorPickerDirective, MatDialogActions, MatButton, MapComponent, MatAutocomplete, MatAutocompleteTrigger, MatOption]
+    imports: [DialogHeaderComponent, CdkScrollable, PagedSelectDirective, MatDialogContent, CloseMtxSelectOnScrollDirective, WidgetSpinnerComponent, MatFormField, MatLabel, MatInput, FormsModule, ReactiveFormsModule, MatError, MatErrorMessagesDirective, MatCheckbox, MatIconButton, MatIcon, ImageCropperComponent, NgClass, MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, MatExpansionPanelDescription, MatExpansionPanelContent, MatTooltip, MtxSelect, MtxOption, MatHint, MtxSelectLabelTemplate, MtxSelectOptionTemplate, ColorPickerDirective, MatDialogActions, MatButton, MapComponent, MatAutocomplete, MatAutocompleteTrigger, MatOption]
 })
 export class FloorplanEditDialogComponent implements OnInit, AfterViewInit {
   private dialogRef = inject<MatDialogRef<FloorplanEditDialogComponent>>(MatDialogRef);
@@ -104,8 +105,20 @@ export class FloorplanEditDialogComponent implements OnInit, AfterViewInit {
   ready = false;
   widget: WidgetModel | undefined;
   deviceGroups: DeviceGroupModel[] = [];
-  deviceGroupsTotal = 0;
-  deviceGroupLoadingSubscription: Subscription | undefined;
+  /** Pages of the device group select; every group it delivers is also remembered in `deviceGroups`. */
+  readonly deviceGroupSource: PagedSelectConfig<DeviceGroupModel> = {
+    page: (search, limit, offset) => this.deviceGroupsService.getDeviceGroups(search, limit, offset, 'name', 'asc', true).pipe(
+      map(dg => ({ items: this.rememberDeviceGroups(dg.result), total: dg.total }))),
+    byIds: ids => {
+      const known = this.deviceGroups.filter(d => ids.includes(d.id));
+      const missing = ids.filter(id => !known.some(d => d.id === id));
+      if (missing.length === 0) {
+        return of(known);
+      }
+      return this.deviceGroupsService.getDeviceGroupListByIds(missing, true).pipe(
+        map(dg => [...known, ...this.rememberDeviceGroups(dg)]));
+    },
+  };
   aspects: DeviceTypeAspectNodeModel[] = [];
   functions: DeviceTypeFunctionModel[] = [];
   deviceClasses: DeviceTypeDeviceClassModel[] = [];
@@ -234,8 +247,7 @@ export class FloorplanEditDialogComponent implements OnInit, AfterViewInit {
           if (dgIds !== undefined && dgIds.length > 0) {
             r = this.deviceGroupsService.getDeviceGroupListByIds(dgIds.filter(x => x !== null) as string[], true).pipe(
               map(dg => {
-                dg.forEach(d => this.filterCriteria(d));
-                this.deviceGroups = [...this.deviceGroups, ...dg.filter(d => this.deviceGroups.find(d2 => d.id === d2.id) === undefined)];
+                this.rememberDeviceGroups(dg);
                 return null;
               }));
           }
@@ -243,14 +255,6 @@ export class FloorplanEditDialogComponent implements OnInit, AfterViewInit {
         this.name.setValue(w.name);
         return r;
       })));
-    obs.push(this.deviceGroupsService.getDeviceGroups('', 30, 0, 'name', 'asc', true).pipe(
-      map(dg => {
-        this.deviceGroupsTotal = dg.total;
-        dg.result.forEach(d => this.filterCriteria(d));
-        return dg.result;
-      }),
-      map(dg => this.deviceGroups = [...this.deviceGroups, ...dg.filter(d => this.deviceGroups.find(d2 => d.id === d2.id) === undefined)])));
-
     obs.push(this.functionService.getFunctions('', 9999, 0, 'name', 'asc').pipe(map(f => this.functions = f.result)));
     obs.push(this.deviceGroupsService.getAspectListByIds(undefined).pipe(map(a => this.aspects = a)));
     obs.push(this.deviceClassService.getDeviceClasses('', 9999, 0, 'name', 'asc').pipe(map(c => this.deviceClasses = c.result)));
@@ -556,26 +560,19 @@ export class FloorplanEditDialogComponent implements OnInit, AfterViewInit {
     return this.form.controls.placements.at(i).getRawValue().zone || [];
   }
 
-  onSelectScroll(scroll: { end: number }) {
-    // backup for onSelectScroll
-    if (scroll.end / this.deviceGroups.length < 0.75 || this.deviceGroups.length === this.deviceGroupsTotal || this.deviceGroupLoadingSubscription?.closed === false) {
-      return;
-    }
-    this.deviceGroupLoadingSubscription = this.deviceGroupsService.getDeviceGroups('', 100, this.deviceGroups.length, 'name', 'asc', true).subscribe(dg => {
-      dg.result.forEach(d => this.filterCriteria(d));
-      // dg.result can contain device groups, which are already loaded
-      this.deviceGroups = [... this.deviceGroups, ...dg.result.filter(d => this.deviceGroups.find(d2 => d.id === d2.id) === undefined)];
-    });
-  }
-
-  onSelectSearch(search: { term: string, items: any[] }) {
-    if (this.deviceGroups.length === this.deviceGroupsTotal && this.deviceGroupLoadingSubscription?.closed !== false) {
-      return;
-    }
-    this.deviceGroupLoadingSubscription = this.deviceGroupsService.getDeviceGroups(search.term, 100, 0, 'name', 'asc', true).subscribe(dg => {
-      dg.result.forEach(d => this.filterCriteria(d));
-      // dg.result can contain device groups, which are already loaded
-      this.deviceGroups = [...this.deviceGroups, ...dg.result.filter(d => this.deviceGroups.find(d2 => d.id === d2.id) === undefined)];
+  /**
+   * Filters the criteria of freshly loaded groups and keeps them for `getDeviceGroup`. A group that is
+   * already known stays as it is (its criteria are filtered) and is returned in place of the new copy.
+   */
+  private rememberDeviceGroups(groups: DeviceGroupModel[]): DeviceGroupModel[] {
+    return groups.map(d => {
+      const known = this.deviceGroups.find(d2 => d2.id === d.id);
+      if (known !== undefined) {
+        return known;
+      }
+      this.filterCriteria(d);
+      this.deviceGroups = [...this.deviceGroups, d];
+      return d;
     });
   }
 

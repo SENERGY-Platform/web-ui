@@ -19,7 +19,7 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ErrorHandlerService } from '../../../core/services/error-handler.service';
 import { environment } from '../../../../environments/environment';
 import { catchError, map } from 'rxjs/operators';
-import { Observable, of } from 'rxjs';
+import { forkJoin, Observable, of } from 'rxjs';
 import {
     ExportDatabaseModel,
     ExportModel,
@@ -28,6 +28,7 @@ import {
     ExportValueCharacteristicModel,
     ExportValueModel
 } from './export.model';
+import { PagedSelectConfig, PagedSelectPage } from '../../../core/components/paged-select/paged-select-source';
 import { DeviceTypeContentVariableModel, DeviceTypeServiceModel } from '../../metadata/device-types-overview/shared/device-type.model';
 import { DeviceInstanceModel } from '../../devices/device-instances/shared/device-instances.model';
 import { DeviceInstancesService } from '../../devices/device-instances/shared/device-instances.service';
@@ -336,23 +337,38 @@ export class ExportService {
     }
 
 
-    getAvailableExports(): Observable<ExportModel[]> {
-        return this.getExports(true, '', 9999, 0, 'name', 'asc', undefined, undefined).pipe(
+    /**
+     * One page of the exports a select can offer, by name search, sorted by name. The API reports no total, so a short page marks the end.
+     * `received` counts the exports before the ID/Name filter, so the end and the next offset follow the server's page.
+     */
+    getAvailableExportsPage(search: string, limit: number, offset: number): Observable<PagedSelectPage<ExportModel>> {
+        return this.getExports(true, search, limit, offset, 'name', 'asc', undefined, undefined).pipe(
             map((exports: ExportResponseModel | null) => {
-                const filteredExports: ExportModel[] = [];
-                if (exports !== null) {
-                    exports.instances?.forEach((exportModel: ExportModel) => {
-                        if (
-                            exportModel.ID !== undefined &&
-                  exportModel.Name !== undefined // &&
-                  // EnergyPredictionRequirementsService.exportHasRequiredValues(exportModel.Values)
-                        ) {
-                            filteredExports.push(exportModel);
-                        }
-                    });
-                }
-                return filteredExports;
-            })
+                const instances = exports?.instances ?? [];
+                return {
+                    items: instances.filter((exportModel: ExportModel) => exportModel.ID !== undefined && exportModel.Name !== undefined),
+                    received: instances.length,
+                };
+            }),
+        );
+    }
+
+    /** Paged source for a select of exports whose value is the export object (no bindValue). */
+    exportSelectSource(): PagedSelectConfig<ExportModel> {
+        return {
+            page: (search, limit, offset) => this.getAvailableExportsPage(search, limit, offset),
+            byIds: (ids) => this.getAvailableExportsByIds(ids),
+            idOf: (exportModel) => String(exportModel.ID),
+        };
+    }
+
+    /** The exports with the given ids, one getExport call each; ids that do not resolve are left out. */
+    getAvailableExportsByIds(ids: string[]): Observable<ExportModel[]> {
+        if (ids.length === 0) {
+            return of([]);
+        }
+        return forkJoin(ids.map((id) => this.getExport(id))).pipe(
+            map((exports) => exports.filter((exportModel): exportModel is ExportModel => !!exportModel)),
         );
     }
 

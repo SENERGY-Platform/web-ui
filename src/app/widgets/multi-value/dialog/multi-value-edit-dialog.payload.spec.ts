@@ -21,7 +21,7 @@ import { WidgetModel } from '../../../modules/dashboard/shared/dashboard-widget.
 import { ChartsExportMeasurementModel } from '../../charts/export/shared/charts-export-properties.model';
 import { ExportValueModel } from '../../../modules/exports/shared/export.model';
 import { MultiValueMeasurement, MultiValueOrderEnum } from '../shared/multi-value.model';
-import { configureMultiValueDialogTestBed, EXPORTS, MultiValueDialogSpies } from './multi-value-dialog-testbed.mock';
+import { configureMultiValueDialogTestBed, EXPORTS, exportMeasurement, MultiValueDialogSpies } from './multi-value-dialog-testbed.mock';
 
 /**
  * The properties the dialog sends are read by the multi value widget on every dashboard. These specs pin the whole
@@ -171,7 +171,7 @@ describe('MultiValueEditDialogComponent saved widget', () => {
 
         component.addNewMeasurement();
         const added = component.getMeasurement(3);
-        added.patchValue({ name: 'Flow', export: component.exports[1], column: component.exports[1].values[0], unit: 'm3/h', format: '1.0-2' });
+        added.patchValue({ name: 'Flow', export: exportMeasurement(1), column: EXPORTS[1].Values[0], unit: 'm3/h', format: '1.0-2' });
         added.patchValue({ type: 'Number' });
         added.patchValue({ math: '+1.5' });
         component.getWarningGroup(3).patchValue({ warning_enabled: true });
@@ -198,8 +198,8 @@ describe('MultiValueEditDialogComponent saved widget', () => {
     it('names an added measurement after its export and value when the alias is empty', fakeAsync(() => {
         open(stored([]));
 
-        component.getMeasurement(0).patchValue({ export: component.exports[1] });
-        component.getMeasurement(0).patchValue({ column: component.exports[1].values[1], type: 'Boolean' });
+        component.getMeasurement(0).patchValue({ export: exportMeasurement(1) });
+        component.getMeasurement(0).patchValue({ column: EXPORTS[1].Values[1], type: 'Boolean' });
         component.save();
 
         expect(sentMeasurements()[0].name).toBe('Heat pump - running');
@@ -210,7 +210,7 @@ describe('MultiValueEditDialogComponent saved widget', () => {
     it('sends an added measurement of type String with its math and warnings off', fakeAsync(() => {
         open(stored([]));
 
-        component.getMeasurement(0).patchValue({ name: 'Label', export: component.exports[0], column: component.exports[0].values[1], type: 'String', format: 'x', unit: 'u' });
+        component.getMeasurement(0).patchValue({ name: 'Label', export: exportMeasurement(0), column: EXPORTS[0].Values[1], type: 'String', format: 'x', unit: 'u' });
         component.save();
 
         expect(sentMeasurements()).toEqual([

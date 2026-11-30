@@ -31,7 +31,7 @@
             <div *ngIf="input.name === 'process_deployment.process_model_id'">
               <mat-form-field appearance="outline" color="accent" class="full-width">
                 <mat-label>Process Model</mat-label>
-                <mtx-select [(ngModel)]="input.value" [items]="processModels || []"
+                <mtx-select [(ngModel)]="input.value" [senergyPagedSelect]="processModelSource"
                   (change)="ensureProcessTaskParameter($event._id)" bindLabel="name" bindValue="_id" appendTo=".ng-select-anchor">
                 </mtx-select>
                 <mat-error senergyError label="Process Model"></mat-error>
@@ -147,7 +147,7 @@
                       <div *ngIf="processTaskMatches(input, taskId, 'event.flow_id')">
                         <mat-form-field appearance="outline" color="accent" class="full-width">
                           <mat-label>Event Flow</mat-label>
-                          <mtx-select [(ngModel)]="input.value" [items]="flows || []" bindLabel="name" bindValue="_id"
+                          <mtx-select [(ngModel)]="input.value" [senergyPagedSelect]="flowSource" bindLabel="name" bindValue="_id"
                             appendTo=".ng-select-anchor">
                           </mtx-select>
                           <mat-error senergyError label="Event Flow"></mat-error>
@@ -305,7 +305,7 @@
             <div>
               <mat-form-field appearance="outline" class="form-field full-width" color="accent">
                 <mat-label>Flow</mat-label>
-                <mtx-select [(ngModel)]="analyticsFlowId" [items]="flows || []" bindLabel="name" bindValue="_id"
+                <mtx-select [(ngModel)]="analyticsFlowId" [senergyPagedSelect]="flowSource" bindLabel="name" bindValue="_id"
                   appendTo=".ng-select-anchor">
                 </mtx-select>
                 <mat-error senergyError label="Flow"></mat-error>
@@ -500,10 +500,8 @@
           <div>
             <mat-form-field appearance="outline" color="accent" class="full-width">
               <mat-label>Import-Type</mat-label>
-              <mtx-select [(ngModel)]="importTypeId" appendTo=".ng-select-anchor">
-                <mtx-option *ngFor="let importType of importTypes" [value]="importType.id">
-                  {{importType.name}}
-                </mtx-option>
+              <mtx-select [(ngModel)]="importTypeId" [senergyPagedSelect]="importTypeSource" bindLabel="name" bindValue="id"
+                appendTo=".ng-select-anchor">
               </mtx-select>
               <mat-error senergyError label="Import Type"></mat-error>
             </mat-form-field>
@@ -778,7 +776,7 @@
                     <div>
                       <mat-form-field appearance="outline" class="form-field full-width" color="accent">
                         <mat-label>Function</mat-label>
-                        <mtx-select [(ngModel)]="criteria.function_id" [items]="functions" bindLabel="name"
+                        <mtx-select [(ngModel)]="criteria.function_id" [senergyPagedSelect]="functionSource" bindLabel="name"
                           bindValue="id" appendTo=".ng-select-anchor">
                         </mtx-select>
                         <mat-error senergyError label="Function"></mat-error>
@@ -792,7 +790,7 @@
                     <div>
                       <mat-form-field appearance="outline" class="form-field full-width" color="accent">
                         <mat-label>Device Class</mat-label>
-                        <mtx-select [(ngModel)]="criteria.device_class_id" [items]="deviceClasses" bindLabel="name"
+                        <mtx-select [(ngModel)]="criteria.device_class_id" [senergyPagedSelect]="deviceClassSource" bindLabel="name"
                           bindValue="id" appendTo=".ng-select-anchor">
                         </mtx-select>
                         <mat-error senergyError label="Device Class"></mat-error>

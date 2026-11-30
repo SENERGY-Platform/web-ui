@@ -26,8 +26,6 @@ import {
 } from '../../shared/report-object-form';
 import { ReportObjectNode, inputTypeOfNode, isContainer } from '../../shared/report-object-node';
 import { ReportObjectViewService } from '../../shared/report-object-view.service';
-import { DeviceInstanceModel } from '../../../devices/device-instances/shared/device-instances.model';
-import { DeviceGroupDisplayModel } from '../../../devices/device-groups/shared/device-groups.model';
 import { AddTagFn } from '../../../../core/model/mtx-select.model';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { MatButtonToggleGroup, MatButtonToggle } from '@angular/material/button-toggle';
@@ -56,8 +54,6 @@ export class ReportObjectComponent implements OnChanges, OnDestroy {
 
 
     @Input() node!: ReportObjectNode;
-    @Input() allDevices: DeviceInstanceModel[] = [];
-    @Input() allDeviceGroups: DeviceGroupDisplayModel[] = [];
 
     inputTypes = INPUT_TYPES;
     deviceQueryLastValues = ['2d', '7d', '30d'];

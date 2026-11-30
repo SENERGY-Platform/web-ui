@@ -35,6 +35,7 @@ import {
     V2DeploymentsPreparedSelectionOptionModel, V2DeploymentsPreparedStartParameterModel
 } from '../shared/deployments-prepared-v2.model';
 import { FlowRepoService } from '../../../data/flow-repo/shared/flow-repo.service';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
 import { FlowModel } from '../../../data/flow-repo/shared/flow.model';
 import { HubModel } from '../../../devices/networks/shared/networks.model';
 import { NetworksService } from '../../../devices/networks/shared/networks.service';
@@ -67,7 +68,7 @@ interface V2DeploymentsPreparedSelectionOptionModelWithGroup extends V2Deploymen
     templateUrl: './deployments-config.component.html',
     styleUrls: ['./deployments-config.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatFormField, MatLabel, MtxSelect, FormsModule, ReactiveFormsModule, MatError, MatErrorMessagesDirective, MatCard, MatCardContent, MatInput, CdkTextareaAutosize, MatCardHeader, MatCardTitle, MatCheckbox, MatCardSubtitle, MtxOption, DeploymentsConfigTimeEventComponent, MatButton, KeyValuePipe]
+    imports: [MatFormField, MatLabel, MtxSelect, FormsModule, ReactiveFormsModule, MatError, MatErrorMessagesDirective, MatCard, MatCardContent, MatInput, CdkTextareaAutosize, MatCardHeader, MatCardTitle, MatCheckbox, MatCardSubtitle, MtxOption, PagedSelectDirective, DeploymentsConfigTimeEventComponent, MatButton, KeyValuePipe]
 })
 export class ProcessDeploymentsConfigComponent implements OnInit {
     private _formBuilder = inject(FormBuilder);
@@ -96,9 +97,17 @@ export class ProcessDeploymentsConfigComponent implements OnInit {
     private requestedHubId: string | undefined;
     deployment: V2DeploymentsPreparedModel | null = null;
     deploymentFormGroup = this.deploymentsConfigInitializerService.initFormGroup({} as V2DeploymentsPreparedModel);
-    flowList: FlowModel[] = [];
     operatorImageList: { _id?: string; name: string }[] = [];
-    handlerList: { _id?: string; name: string }[] = [];
+    /** the flows of the handler select while the platform is the target, loaded page by page */
+    flowsSource: PagedSelectConfig<FlowModel> = {
+        page: (search, limit, offset) => this.flowRepoService
+            .getFlows(search, limit, offset, 'name', 'asc')
+            .pipe(map((resp) => ({ items: resp.flows, total: resp.total }))),
+        byIds: (ids) => forkJoin(ids.map((id) => this.flowRepoService.getFlow(id))).pipe(
+            map((flows) => flows.filter((flow): flow is FlowModel => flow !== null)),
+        ),
+        idOf: (flow) => flow._id ?? '',
+    };
     ready = false;
     optionGroups: Map<number, V2DeploymentsPreparedSelectionOptionModelWithGroup[]> = new Map();
     /** the hub to deploy to; undefined is the platform */
@@ -111,18 +120,14 @@ export class ProcessDeploymentsConfigComponent implements OnInit {
 
     constructor() {
         this.getRouterParams();
-        this.getFlows();
         this.getOperators();
     }
 
     ngOnInit() {
-        this.handlerList = this.flowList;
         this.selectedHubForm.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((value: HubModel) => {
             if (value && value.id && value.id !== '') {
-                this.handlerList = this.operatorImageList;
                 this.networkId = value.id;
             } else {
-                this.handlerList = this.flowList;
                 this.networkId = undefined;
             }
             this.setDeployment();
@@ -576,13 +581,6 @@ export class ProcessDeploymentsConfigComponent implements OnInit {
         return null;
     }
 
-    private getFlows(): void {
-        this.flowRepoService.getFlows('', 9999, 0, 'name', 'asc').subscribe((resp: { flows: FlowModel[] }) => {
-            this.flowList = resp.flows;
-            this.handlerList = this.flowList; // initial value of list befor user selects different deployment destination
-        });
-    }
-
     private getOperators(): void {
         this.operatorRepoService.getAllOperators().subscribe((resp: { operators: OperatorModel[] }) => {
             const newList: { _id?: string; name: string }[] = [];
@@ -596,6 +594,11 @@ export class ProcessDeploymentsConfigComponent implements OnInit {
             });
             this.operatorImageList = newList;
         });
+    }
+
+    /** the handler select lists flows on the platform and the operator images of a hub */
+    get usesFlows(): boolean {
+        return this.networkId === undefined;
     }
 
     get elements(): V2DeploymentsPreparedElementModel[] {

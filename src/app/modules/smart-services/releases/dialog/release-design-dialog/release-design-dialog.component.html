@@ -37,7 +37,7 @@
     <div class="ly-row">
       <mat-form-field class="full-width ly-flex" appearance="outline" color="accent">
         <mat-label>Update of release</mat-label>
-        <mtx-select [(ngModel)]="updateOf" appendTo=".ng-select-anchor" [items]="candidates" bindLabel="label" bindValue="id"
+        <mtx-select [(ngModel)]="updateOf" appendTo=".ng-select-anchor" [senergyPagedSelect]="candidateSource" bindLabel="label" bindValue="id"
           [clearable]="true" placeholder="none: a new release">
         </mtx-select>
         <mat-hint>optional: the new release continues the chosen one, e.g. after its design was deleted and built again from the release;

@@ -30,6 +30,7 @@ import { ImportTypesService } from '../../../../imports/import-types/shared/impo
 import { FunctionsService } from '../../../../metadata/functions/shared/functions.service';
 import { DeviceTypeService } from '../../../../metadata/device-types-overview/shared/device-type.service';
 import { DeviceClassesService } from '../../../../metadata/device-classes/shared/device-classes.service';
+import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
 import { DeviceTypeAspectNodeModel } from '../../../../metadata/device-types-overview/shared/device-type.model';
 import { SmartServiceTaskDescription, SmartServiceTaskInputDescription } from '../../shared/designer.model';
 import { ParseModel } from '../../../../data/flow-repo/shared/parse.model';
@@ -101,6 +102,7 @@ describe('EditSmartServiceTaskDialogComponent criteria', () => {
                 { provide: FunctionsService, useValue: functionsService },
                 { provide: DeviceTypeService, useValue: deviceTypeService },
                 { provide: DeviceClassesService, useValue: deviceClassesService },
+                { provide: DeviceGroupsService, useValue: { getDeviceClassListByIds: () => of([]) } },
             ],
         });
         // standalone components ignore the TestBed schemas; the rendered specs read the content of every tab, which the real tab group only renders for the active one

@@ -29,6 +29,7 @@ import {
 import { FunctionsService } from '../../../../metadata/functions/shared/functions.service';
 import { DeviceTypeService } from '../../../../metadata/device-types-overview/shared/device-type.service';
 import { DeviceClassesService } from '../../../../metadata/device-classes/shared/device-classes.service';
+import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
 import { CharacteristicsService } from '../../../../metadata/characteristics/shared/characteristics.service';
 import { DeviceTypeAspectNodeModel } from '../../../../metadata/device-types-overview/shared/device-type.model';
 import { SmartServiceInputsDescription } from '../../shared/designer.model';
@@ -123,6 +124,7 @@ describe('EditSmartServiceInputDialogComponent criteria', () => {
                 { provide: DeviceTypeService, useValue: deviceTypeService },
                 { provide: FunctionsService, useValue: functionsService },
                 { provide: DeviceClassesService, useValue: deviceClassesService },
+                { provide: DeviceGroupsService, useValue: { getDeviceClassListByIds: () => of([]) } },
                 { provide: CharacteristicsService, useValue: characteristicsService },
             ],
         });

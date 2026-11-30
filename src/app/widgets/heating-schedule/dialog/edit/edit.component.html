@@ -29,19 +29,19 @@
                     </mat-form-field>
                 }
 
-                @if (instances.length > 0 && userHasUpdatePropertiesAuthorization) {
+                @if (hasInstances && userHasUpdatePropertiesAuthorization) {
                     <div class="ly-column">
                         <h2>Heating control instance</h2>
                         <mat-form-field color="accent" appearance="outline" class="ly-flex-47">
                             <mat-label>Choose instance</mat-label>
                             <mat-error senergyError [label]="'Instance'"></mat-error>
-                            <mtx-select formControlName="instance" required [items]="instances" bindLabel="name"
+                            <mtx-select formControlName="instance" required [senergyPagedSelect]="instanceSource" bindLabel="name"
                                 [compareWith]="compare" appendTo=".ng-select-anchor">
                             </mtx-select>
                         </mat-form-field>
                     </div>
                 }
-                @if (instances.length === 0) {
+                @if (!hasInstances) {
                     <div>
                         No instance of the release "Heizungssteuerung" is available. Start one as smart service first.
                     </div>

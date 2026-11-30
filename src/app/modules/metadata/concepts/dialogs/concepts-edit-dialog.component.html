@@ -31,7 +31,7 @@
       </mat-form-field>
       <mat-form-field class="ly-flex" color="accent" appearance="outline">
         <mat-label>Characteristics</mat-label>
-        <mtx-select [items]="characteristics" bindLabel="name" [formControl]="characteristicsControl" multiple
+        <mtx-select [senergyPagedSelect]="characteristicSource" bindLabel="name" [formControl]="characteristicsControl" multiple
           [compareWith]="compareIds" appendTo=".ng-select-anchor">
         </mtx-select>
         <mat-error senergyError label="Characteristics"></mat-error>

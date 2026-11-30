@@ -38,7 +38,7 @@
               <h4 class="block-title">{{ port }}</h4>
               <mat-form-field class="full-width field-limit" color="accent" appearance="outline">
                 <mat-label>Device</mat-label>
-                <mtx-select [items]="devices[operatorKey][deviceKey]" bindLabel="display_name"
+                <mtx-select [senergyPagedSelect]="deviceSources[operatorKey][deviceKey]" bindLabel="display_name"
                               (ngModelChange)="deviceChanged($event, input.id, port, operatorKey,
                                       deviceKey)" ngDefaultControl
                   [(ngModel)]="selectedValues.get(input.id).get(port).device" multiple

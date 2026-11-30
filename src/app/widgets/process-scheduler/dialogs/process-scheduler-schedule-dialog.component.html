@@ -44,7 +44,7 @@
 
         <mat-form-field class="full-width deployment">
             <mat-label>Deployment</mat-label>
-            <mtx-select formControlName="processId" [required]="true" [compareWith]="compare" [items]="deployments"
+            <mtx-select formControlName="processId" [required]="true" [compareWith]="compare" [senergyPagedSelect]="deploymentSource"
                 bindLabel="name" bindValue="id" appendTo=".ng-select-anchor">
             </mtx-select>
             <mat-error senergyError label="Deployment"></mat-error>

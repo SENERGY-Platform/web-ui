@@ -14,15 +14,16 @@
  * limitations under the License.
  */
 
-import { Component, OnInit, ChangeDetectionStrategy, inject, DestroyRef } from '@angular/core';
+import { Component, ChangeDetectionStrategy, inject, DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatDialogRef, MatDialogTitle, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
 import { FormBuilder, FormGroup, FormControl, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import {ConceptsService} from '../../concepts/shared/concepts.service';
-import { DeviceTypeConceptModel } from '../../device-types-overview/shared/device-type.model';
 import {v4 as uuid} from 'uuid';
+import { map } from 'rxjs/operators';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../../core/directives/close-mtx-select-on-scroll.directive';
+import { PagedSelectConfig, PagedSelectDirective } from '../../../../core/components/paged-select/paged-select.directive';
 import { MatRadioGroup, MatRadioButton } from '@angular/material/radio';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
@@ -34,9 +35,9 @@ import { MatButton } from '@angular/material/button';
     templateUrl: './functions-create-dialog.component.html',
     styleUrls: ['./functions-create-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, MatRadioGroup, FormsModule, ReactiveFormsModule, MatRadioButton, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton]
+    imports: [MatDialogTitle, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, MatRadioGroup, FormsModule, ReactiveFormsModule, MatRadioButton, MatFormField, MatLabel, MatInput, MatError, MatErrorMessagesDirective, MtxSelect, MatDialogActions, MatButton, PagedSelectDirective]
 })
-export class FunctionsCreateDialogComponent implements OnInit {
+export class FunctionsCreateDialogComponent {
     private conceptsService = inject(ConceptsService);
     private dialogRef = inject<MatDialogRef<FunctionsCreateDialogComponent>>(MatDialogRef);
     private _formBuilder = inject(FormBuilder);
@@ -51,17 +52,16 @@ export class FunctionsCreateDialogComponent implements OnInit {
         concept_id: FormControl<string | null>;
     }>;
 
-    concepts: DeviceTypeConceptModel[] = [];
+    conceptSource: PagedSelectConfig<{ id: string; name: string }> = {
+        page: (search, limit, offset) => this.conceptsService.getConcepts(search, limit, offset, 'name', 'asc')
+            .pipe(map(value => ({items: value.result, total: value.total}))),
+        byIds: ids => this.conceptsService.getConceptsWithCharacteristics({ids, limit: ids.length})
+            .pipe(map(value => value.result.map(concept => ({id: concept.id, name: concept.name})))),
+    };
 
     constructor() {
         this.initFunctionFormGroup();
         this.optionListener();
-    }
-
-    ngOnInit(): void {
-        this.conceptsService.getConcepts('', 9999, 0, 'name', 'asc').subscribe(concepts => {
-            this.concepts = concepts.result;
-        });
     }
 
     close(): void {

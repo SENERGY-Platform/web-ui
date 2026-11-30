@@ -17,8 +17,6 @@
 import { Component, ChangeDetectionStrategy, inject } from '@angular/core';
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogTitle, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
 import { HistoricDataConfig } from '../../shared/designer.model';
-import { ExportModel } from '../../../../exports/shared/export.model';
-import { ExportService } from '../../../../exports/shared/export.service';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../../../core/directives/close-mtx-select-on-scroll.directive';
 import { FormsModule } from '@angular/forms';
@@ -37,13 +35,11 @@ import { MatButton } from '@angular/material/button';
 })
 export class HistoricDataConfigDialogComponent {
     private dialogRef = inject<MatDialogRef<HistoricDataConfigDialogComponent>>(MatDialogRef);
-    private exportsService = inject(ExportService);
     private dialogParams = inject<{
         initial: HistoricDataConfig;
     }>(MAT_DIALOG_DATA);
 
     config: HistoricDataConfig;
-    availableMeasurements: ExportModel[] = [];
     readonly times = [
         {
             id: 'seconds',
@@ -86,15 +82,9 @@ export class HistoricDataConfigDialogComponent {
     ];
 
     constructor() {
-        const exportsService = this.exportsService;
         const dialogParams = this.dialogParams;
 
         this.config = dialogParams.initial || { dateInterval: {}, interval: {}, analysisAction: '' };
-        exportsService.getExports(true, '', 9999, 0, 'name', 'asc').subscribe((value) => {
-            if (value) {
-                this.availableMeasurements = value.instances || [];
-            }
-        });
     }
 
     close(): void {
