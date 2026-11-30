@@ -144,6 +144,28 @@ describe('smart-service writers on the smart-service designer modeler', () => {
         });
     });
 
+    // the engine applies its own default when wait_for_gateway is absent, so the writer must not add it
+    [
+        { topic: 'process_deployment', name: 'process_deployment.wait_for_gateway' },
+        { topic: 'process_deployment_start', name: 'process_deployment_start.wait_for_gateway' },
+    ].forEach(({ topic, name }) => {
+        const idName = topic + (topic === 'process_deployment' ? '.process_model_id' : '.process_deployment_id');
+        [undefined, 'true', 'false'].forEach((value) => {
+            it(`round-trips ${topic} wait_for_gateway ${value === undefined ? 'absent' : value}`, async () => {
+                const taskInputs = [{ type: 'text', name: idName, value: 'x' }];
+                if (value !== undefined) {
+                    taskInputs.push({ type: 'text', name, value });
+                }
+                writeTask(services, element('Task_1'), { name: topic, topic, inputs: taskInputs, outputs: [], smartServiceInputs: { inputs: [] } });
+
+                const written = parameters(byId(await saved(), 'Task_1'), 'camunda:inputParameter');
+                expect(Object.keys(written)).toEqual(taskInputs.map((input) => input.name));
+                expect(name in written).toBe(value !== undefined);
+                expect(readTask(element('Task_1')).inputs).toEqual(taskInputs);
+            });
+        });
+    });
+
     const topics: { topic: string; outputs: Record<string, string> }[] = [
         { topic: 'analytics', outputs: { Task_1_pipeline_id: '${pipeline_id}' } },
         { topic: 'export', outputs: { Task_1_export_id: '${export_id}' } },

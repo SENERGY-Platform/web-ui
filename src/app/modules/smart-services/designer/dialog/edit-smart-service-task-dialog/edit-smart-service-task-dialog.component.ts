@@ -169,7 +169,7 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
     infoModuleType = 'widget';
     infoKey = '';
 
-    processStart: ProcessStartModel = { deployment_id: '', inputs: [] };
+    processStart: ProcessStartModel = { deployment_id: '', wait_for_gateway: '', inputs: [] };
 
     smartServiceInputs: AbstractSmartServiceInput[] = [];
 
@@ -433,11 +433,12 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
                         this.processNameFor(id, this.selectedProcessModelPreparation.name),
                         this.knownInputValues.get('process_deployment.module_data') || { name: 'process_deployment.module_data', value: '{}', type: 'text' },
                         this.knownInputValues.get(this.processFogFieldName) || { name: this.processFogFieldName, value: 'false', type: 'text' },
+                        ...this.knownWaitForGatewayInputs(),
                         this.knownInputValues.get(this.processDevicesFieldName) || { name: this.processDevicesFieldName, value: '', type: 'text' },
                         this.knownInputValues.get(this.processRestartFieldName) || { name: this.processRestartFieldName, value: 'false', type: 'text' },
                         this.knownInputValues.get(this.processNotifyFieldName) || { name: this.processNotifyFieldName, value: 'true', type: 'text' }
                     ];
-                    const keep: string[] = [this.processRestartFieldName, this.processNotifyFieldName, this.processFogFieldName];
+                    const keep: string[] = [this.processRestartFieldName, this.processNotifyFieldName, this.processFogFieldName, this.processWaitForGatewayFieldName];
                     this.selectedProcessModelPreparation.start_parameter?.forEach(param => {
                         const selectionKey = 'process_deployment.start_parameter.default.' + param.id;
                         keep.push(selectionKey);
@@ -555,6 +556,40 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
 
     set processFog(value: string) {
         this.setFieldValue(this.processFogFieldName, 'text', value);
+    }
+
+    /**
+     * Whether the task completes only after the gateway acknowledged the deployment. Unlike the fog checkbox the
+     * input is not created with a default: without it the automation-engine applies its own, so 'default' removes
+     * the input. A stored value other than true and false shows as 'default' and stays until the user picks one.
+     */
+    processWaitForGatewayFieldName = 'process_deployment.wait_for_gateway';
+    get processWaitForGateway(): string {
+        const stored = this.result.inputs?.find(input => input.name === this.processWaitForGatewayFieldName)?.value;
+        return stored === 'true' || stored === 'false' ? stored : 'default';
+    }
+
+    set processWaitForGateway(value: string) {
+        if (value === 'default') {
+            this.result.inputs = this.result.inputs.filter(input => input.name !== this.processWaitForGatewayFieldName);
+            this.knownInputValues.delete(this.processWaitForGatewayFieldName);
+        } else {
+            this.setFieldValue(this.processWaitForGatewayFieldName, 'text', value);
+        }
+    }
+
+    private knownWaitForGatewayInputs(): SmartServiceTaskInputDescription[] {
+        const known = this.knownInputValues.get(this.processWaitForGatewayFieldName);
+        return known ? [known] : [];
+    }
+
+    get processStartWaitForGateway(): string {
+        const stored = this.processStart.wait_for_gateway;
+        return stored === 'true' || stored === 'false' ? stored : 'default';
+    }
+
+    set processStartWaitForGateway(value: string) {
+        this.processStart.wait_for_gateway = value === 'default' ? '' : value;
     }
 
     // devices the process finds only at runtime; with prefer_fog_deployment the gateway has to carry them too

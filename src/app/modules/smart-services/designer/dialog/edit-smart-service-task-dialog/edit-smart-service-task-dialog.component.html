@@ -53,6 +53,18 @@
           </div>
           <div>
             <mat-form-field appearance="outline" color="accent" class="full-width">
+              <mat-label>Wait for Gateway</mat-label>
+              <mtx-select [(ngModel)]="processWaitForGateway" appendTo=".ng-select-anchor"
+                matTooltip="Only for processes on a gateway: the task completes once the gateway has acknowledged the deployment">
+                <mtx-option value="default">Engine default</mtx-option>
+                <mtx-option value="true">Wait for the gateway</mtx-option>
+                <mtx-option value="false">Do not wait</mtx-option>
+              </mtx-select>
+              <mat-error senergyError label="Wait for Gateway"></mat-error>
+            </mat-form-field>
+          </div>
+          <div>
+            <mat-form-field appearance="outline" color="accent" class="full-width">
               <mat-label>Runtime Devices</mat-label>
               <input matInput [(ngModel)]="processDevices" #processDevicesInput placeholder='["urn:infai:ses:device:..."]'
                 matTooltip="optional JSON list of device ids the process finds only at runtime, e.g. targets of a command whose payload a script builds; with Prefer Fog Deployment the process goes to a gateway only if that gateway carries these devices as well as the selected ones, otherwise it stays in the cloud">
@@ -220,6 +232,18 @@
                 </button>
               </mat-menu>
               <mat-error senergyError label="Deployment-ID"></mat-error>
+            </mat-form-field>
+          </div>
+          <div>
+            <mat-form-field appearance="outline" color="accent" class="full-width">
+              <mat-label>Wait for Gateway</mat-label>
+              <mtx-select [(ngModel)]="processStartWaitForGateway" appendTo=".ng-select-anchor"
+                matTooltip="Only for processes on a gateway: the task completes once the gateway has acknowledged the start">
+                <mtx-option value="default">Engine default</mtx-option>
+                <mtx-option value="true">Wait for the gateway</mtx-option>
+                <mtx-option value="false">Do not wait</mtx-option>
+              </mtx-select>
+              <mat-error senergyError label="Wait for Gateway"></mat-error>
             </mat-form-field>
           </div>
           <div>

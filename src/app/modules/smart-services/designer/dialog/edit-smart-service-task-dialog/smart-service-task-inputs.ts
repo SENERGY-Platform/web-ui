@@ -38,6 +38,8 @@ export interface ProcessStartInputModel {
 
 export interface ProcessStartModel {
     deployment_id: string;
+    /** the stored value of process_deployment_start.wait_for_gateway, empty if the input is absent */
+    wait_for_gateway: string;
     inputs: ProcessStartInputModel[];
 }
 
@@ -181,11 +183,15 @@ export function getChunkedDataFromInputs(inputNamePrefix: string, inputs: SmartS
 export function inputsToProcessStartModel(inputs: SmartServiceTaskInputDescription[]): ProcessStartModel {
     const result: ProcessStartModel = {
         deployment_id: '',
+        wait_for_gateway: '',
         inputs: []
     };
     inputs?.forEach(value => {
         if (value.name === 'process_deployment_start.process_deployment_id') {
             result.deployment_id = value.value;
+        }
+        if (value.name === 'process_deployment_start.wait_for_gateway') {
+            result.wait_for_gateway = value.value;
         }
         if (value.name.startsWith('process_deployment_start.input.')) {
             const key = value.name.replace('process_deployment_start.input.', '');
@@ -201,6 +207,9 @@ export function processStartModelToInputs(processStart: ProcessStartModel): Smar
         value: processStart.deployment_id,
         type: 'text'
     }];
+    if (processStart.wait_for_gateway) {
+        result.push({ name: 'process_deployment_start.wait_for_gateway', value: processStart.wait_for_gateway, type: 'text' });
+    }
     processStart.inputs.forEach(value => {
         result.push({
             name: 'process_deployment_start.input.' + value.key,

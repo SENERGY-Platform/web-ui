@@ -154,6 +154,48 @@ describe('EditSmartServiceTaskDialogComponent saved output', () => {
             ]);
         });
 
+        describe('wait_for_gateway', () => {
+            const name = 'process_deployment.wait_for_gateway';
+            const initWith = (stored: string[]) => init({
+                topic: 'process_deployment',
+                prepared,
+                inputs: [text('process_deployment.process_model_id', modelId), ...stored.map((value) => text(name, value))],
+            });
+            const savedNames = () => savedInputs().map(([n]) => n);
+
+            it('stays absent and reads as the engine default when the design has none', () => {
+                initWith([]);
+                expect(component.processWaitForGateway).toBe('default');
+                expect(savedNames()).not.toContain(name);
+            });
+
+            ['true', 'false'].forEach((stored) => {
+                it(`reads ${stored} and saves it behind prefer_fog_deployment`, () => {
+                    initWith([stored]);
+                    expect(component.processWaitForGateway).toBe(stored);
+                    const names = savedNames();
+                    expect(savedInputs().find(([n]) => n === name)).toEqual([name, stored]);
+                    expect(names.indexOf(name)).toBe(names.indexOf('process_deployment.prefer_fog_deployment') + 1);
+                });
+            });
+
+            it('writes the picked value and removes the input again for the engine default', () => {
+                initWith([]);
+                component.processWaitForGateway = 'false';
+                expect(savedInputs()).toContain([name, 'false']);
+                component.processWaitForGateway = 'default';
+                expect(savedNames()).not.toContain(name);
+            });
+
+            it('shows an unknown stored value as the engine default and leaves it untouched until the user picks one', () => {
+                initWith(['maybe']);
+                expect(component.processWaitForGateway).toBe('default');
+                expect(savedInputs()).toContain([name, 'maybe']);
+                component.processWaitForGateway = 'true';
+                expect(savedInputs()).toContain([name, 'true']);
+            });
+        });
+
         it('saves only the process_deployment inputs, in that order', () => {
             init({ topic: 'process_deployment', prepared, inputs: [text('process_deployment.process_model_id', modelId), text('info.key', 'dropped')] });
             expect(savedInputs().map(([name]) => name)).toEqual([
@@ -206,6 +248,42 @@ describe('EditSmartServiceTaskDialogComponent saved output', () => {
                 ['process_deployment_start.process_deployment_id', ''],
                 ['process_deployment_start.input.k', ''],
             ]);
+        });
+    });
+
+    describe('process_deployment_start wait_for_gateway', () => {
+        const name = 'process_deployment_start.wait_for_gateway';
+        const initWith = (stored: string[]) => init({
+            topic: 'process_deployment_start',
+            inputs: [text('process_deployment_start.process_deployment_id', 'dep'), ...stored.map((value) => text(name, value))],
+        });
+
+        it('stays absent and reads as the engine default when the design has none', () => {
+            initWith([]);
+            expect(component.processStartWaitForGateway).toBe('default');
+            expect(savedInputs().map(([n]) => n)).toEqual(['process_deployment_start.process_deployment_id']);
+        });
+
+        ['true', 'false'].forEach((stored) => {
+            it(`reads ${stored} and saves it after the deployment id`, () => {
+                initWith([stored]);
+                expect(component.processStartWaitForGateway).toBe(stored);
+                expect(savedInputs()).toEqual([['process_deployment_start.process_deployment_id', 'dep'], [name, stored]]);
+            });
+        });
+
+        it('writes the picked value and drops it again for the engine default', () => {
+            initWith([]);
+            component.processStartWaitForGateway = 'true';
+            expect(savedInputs()).toContain([name, 'true']);
+            component.processStartWaitForGateway = 'default';
+            expect(savedInputs().map(([n]) => n)).not.toContain(name);
+        });
+
+        it('shows an unknown stored value as the engine default and leaves it untouched until the user picks one', () => {
+            initWith(['maybe']);
+            expect(component.processStartWaitForGateway).toBe('default');
+            expect(savedInputs()).toContain([name, 'maybe']);
         });
     });
 

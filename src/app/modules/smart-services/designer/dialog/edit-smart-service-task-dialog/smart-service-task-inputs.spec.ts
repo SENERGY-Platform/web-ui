@@ -77,17 +77,31 @@ describe('smart-service-task-inputs', () => {
                 text('process_deployment_start.input.a', '1'),
                 text('process_deployment_start.process_deployment_id', 'dep'),
                 text('info.key', 'k'),
-            ])).toEqual({ deployment_id: 'dep', inputs: [{ key: 'a', value: '1' }] });
-            expect(inputsToProcessStartModel(undefined as unknown as SmartServiceTaskInputDescription[])).toEqual({ deployment_id: '', inputs: [] });
+            ])).toEqual({ deployment_id: 'dep', wait_for_gateway: '', inputs: [{ key: 'a', value: '1' }] });
+            expect(inputsToProcessStartModel(undefined as unknown as SmartServiceTaskInputDescription[])).toEqual({ deployment_id: '', wait_for_gateway: '', inputs: [] });
         });
 
         it('writes the deployment id first and round-trips', () => {
-            const model = { deployment_id: 'dep', inputs: [{ key: 'a.b', value: '1' }, { key: 'c', value: '' }] };
+            const model = { deployment_id: 'dep', wait_for_gateway: '', inputs: [{ key: 'a.b', value: '1' }, { key: 'c', value: '' }] };
             const inputs = processStartModelToInputs(model);
             expect(inputs.map((i) => i.name)).toEqual([
                 'process_deployment_start.process_deployment_id', 'process_deployment_start.input.a.b', 'process_deployment_start.input.c',
             ]);
             expect(inputsToProcessStartModel(inputs)).toEqual(model);
+        });
+
+        ['true', 'false', 'other'].forEach((stored) => {
+            it(`keeps wait_for_gateway ${stored} through read and write`, () => {
+                const inputs = [text('process_deployment_start.process_deployment_id', 'dep'), text('process_deployment_start.wait_for_gateway', stored)];
+                const model = inputsToProcessStartModel(inputs);
+                expect(model.wait_for_gateway).toBe(stored);
+                expect(processStartModelToInputs(model)).toEqual(inputs);
+            });
+        });
+
+        it('writes no wait_for_gateway while it is absent', () => {
+            expect(processStartModelToInputs({ deployment_id: 'dep', wait_for_gateway: '', inputs: [] }).map((i) => i.name))
+                .toEqual(['process_deployment_start.process_deployment_id']);
         });
     });
 
