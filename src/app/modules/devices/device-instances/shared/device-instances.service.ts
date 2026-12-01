@@ -288,7 +288,8 @@ export class DeviceInstancesService {
         if (options.offset > 0) {
             params = params.set('offset', options.offset.toString());
         }
-        let sort = options.sortBy || 'name';
+        // the UI labels devices by display_name, so lists without an explicit order follow it
+        let sort = options.sortBy || 'display_name';
         if (sort === 'annotations.connected') {
             sort = 'connection_state';
         }

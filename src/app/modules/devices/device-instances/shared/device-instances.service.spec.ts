@@ -94,6 +94,32 @@ describe('DeviceInstancesService', () => {
         });
     });
 
+    describe('lists extended devices', () => {
+        let httpMock: HttpTestingController;
+
+        beforeEach(() => {
+            httpMock = TestBed.inject(HttpTestingController);
+        });
+
+        afterEach(() => {
+            httpMock.verify();
+        });
+
+        it('sorted by display_name when no order is given', () => {
+            service.getDeviceInstances({limit: 100, offset: 0, searchText: 'x'}).subscribe();
+            const req = httpMock.expectOne((r) => r.url === environment.deviceRepoUrl + '/extended-devices');
+            expect(req.request.params.get('sort')).toBe('display_name');
+            req.flush([]);
+        });
+
+        it('sorted by the given order', () => {
+            service.getDeviceInstances({limit: 100, offset: 0, sortBy: 'name', sortDesc: true}).subscribe();
+            const req = httpMock.expectOne((r) => r.url === environment.deviceRepoUrl + '/extended-devices');
+            expect(req.request.params.get('sort')).toBe('name.desc');
+            req.flush([]);
+        });
+    });
+
     describe('does not write account default attributes back onto the device', () => {
         const attributes: Attribute[] = [
             {key: 'last_message_max_age', value: '1h', origin: 'default'},
