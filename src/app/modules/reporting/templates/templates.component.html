@@ -40,6 +40,13 @@
           </td>
         </ng-container>
 
+        <ng-container matColumnDef="description">
+          <th mat-header-cell *matHeaderCellDef>Description</th>
+          <td mat-cell *matCellDef="let element">
+            <div class="description" [attr.title]="element.description">{{element.description}}</div>
+          </td>
+        </ng-container>
+
         <ng-container matColumnDef="type">
           <th mat-header-cell mat-sort-header *matHeaderCellDef>Type</th>
           <td mat-cell *matCellDef="let element"><span class="type-chip">{{element.type}}</span></td>

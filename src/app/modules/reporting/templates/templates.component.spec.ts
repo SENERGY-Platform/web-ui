@@ -161,6 +161,34 @@ describe('TemplatesComponent', () => {
         fixture.destroy();
     }));
 
+    it('should show the description only where a template has one', fakeAsync(() => {
+        fixture.detectChanges();
+        tick(300);
+        expect(component.displayedColumns).not.toContain('description');
+
+        spyOn(reportingService, 'getTemplates').and.returnValue(of({ data: [{ id: 't1', name: 'Energy Template', type: 'pdf', description: 'Monthly energy use per site.' }] as TemplateModel[] }));
+        component.refresh();
+        tick(300);
+
+        expect(component.displayedColumns).toEqual(['name', 'description', 'type', 'actions']);
+        fixture.destroy();
+    }));
+
+    it('should find a template by a word of its description', fakeAsync(() => {
+        spyOn(reportingService, 'getTemplates').and.returnValue(of({ data: [
+            { id: 't1', name: 'Energy Template', type: 'pdf', description: 'Monthly consumption per site.' },
+            { id: 't2', name: 'Water Template', type: 'docx' },
+        ] as TemplateModel[] }));
+        fixture.detectChanges();
+        tick(300);
+
+        searchbarService.changeMessage('consumption');
+        tick(300);
+
+        expect(component.templatesDataSource.data.map((t: TemplateModel) => t.id)).toEqual(['t1']);
+        fixture.destroy();
+    }));
+
     it('should remove a deleted template from the list', fakeAsync(() => {
         fixture.detectChanges();
         tick(300);

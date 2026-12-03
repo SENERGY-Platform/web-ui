@@ -17,3 +17,13 @@
 .id-line {
     font-size: var(--app-text-xs);
 }
+
+.description {
+    max-width: 480px;
+    color: var(--mat-sys-on-surface-variant);
+    font-size: var(--app-text-xs);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+}

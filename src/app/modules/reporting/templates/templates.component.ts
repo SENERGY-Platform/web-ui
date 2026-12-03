@@ -189,7 +189,12 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
      * so the column stays away from an installation that has none.
      */
     private setColumns() {
-        const columns = ['name', 'type'];
+        const columns = ['name'];
+        // a column of empty cells would only take width from the rest
+        if (this.templates.some((template: TemplateModel) => !!template.description)) {
+            columns.push('description');
+        }
+        columns.push('type');
         if (this.templates.some((template: TemplateModel) => template.own === true)) {
             columns.push('own');
         }
@@ -206,6 +211,7 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
             || (template.name || '').toLowerCase().indexOf(search) !== -1
             || (template.id || '').toLowerCase().indexOf(search) !== -1
             || (template.type || '').toLowerCase().indexOf(search) !== -1
+            || (template.description || '').toLowerCase().indexOf(search) !== -1
         ));
     }
 
