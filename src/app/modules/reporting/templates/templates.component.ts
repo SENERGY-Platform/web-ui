@@ -207,6 +207,7 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
         this.showRows(this.templates.filter((template: TemplateModel) =>
             search === ''
             || (template.name || '').toLowerCase().indexOf(search) !== -1
+            || (template.title || '').toLowerCase().indexOf(search) !== -1
             || (template.id || '').toLowerCase().indexOf(search) !== -1
             || (template.type || '').toLowerCase().indexOf(search) !== -1
             || (template.description || '').toLowerCase().indexOf(search) !== -1

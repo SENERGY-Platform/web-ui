@@ -35,6 +35,12 @@ export interface TemplateModel {
     own?: boolean;
     /** One or two sentences on what the template produces. Not every template has one. */
     description?: string;
+    /**
+     * The name a reader sees, where a template carries one. The name stays the identifier
+     * the engine and the stored reports use, so only the title changes when a standard
+     * template is renamed for readers.
+     */
+    title?: string;
 }
 
 export interface TemplateDataModel {

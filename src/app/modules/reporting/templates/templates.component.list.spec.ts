@@ -35,9 +35,9 @@ describe('TemplatesComponent list', () => {
 
     const templates = [{ id: 't1', name: 'Energy', type: 'pdf' }, { id: 't2', name: 'Water', type: 'docx' }] as TemplateModel[];
 
-    function init(mayCreate = true) {
+    function init(mayCreate = true, rows: TemplateModel[] = templates) {
         service = jasmine.createSpyObj<ReportingService>('ReportingService', ['getTemplates', 'getTemplatePreviewFile', 'userHasCreateReportAuthorization', 'userHasDeleteTemplateAuthorization']);
-        service.getTemplates.and.returnValue(of({ data: templates }));
+        service.getTemplates.and.returnValue(of({ data: rows }));
         service.userHasCreateReportAuthorization.and.returnValue(mayCreate);
         service.userHasDeleteTemplateAuthorization.and.returnValue(false);
         TestBed.configureTestingModule({
@@ -92,5 +92,14 @@ describe('TemplatesComponent list', () => {
         expect(row.querySelector('.name-cell')?.textContent).toContain('Energy');
         expect(row.querySelector('.muted')?.textContent).toContain('t1');
         expect(row.querySelector('.type-chip')?.textContent).toContain('pdf');
+    }));
+
+    it('shows the title of a template and keeps its name as the reference below', fakeAsync(() => {
+        init(true, [{ id: 't1', name: 'device_state', title: 'Geraetestatus', type: 'pdf' }] as TemplateModel[]);
+
+        const row = fixture.nativeElement.querySelector('tr.clickable-row') as HTMLElement;
+        expect(row.querySelector('.name-cell')?.textContent).toContain('Geraetestatus');
+        expect(row.querySelector('.muted')?.textContent).toContain('device_state');
+        expect(row.querySelector('.muted')?.textContent).toContain('t1');
     }));
 });

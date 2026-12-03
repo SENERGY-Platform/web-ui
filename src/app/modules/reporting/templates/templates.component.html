@@ -35,8 +35,8 @@
         <ng-container matColumnDef="name">
           <th mat-header-cell mat-sort-header *matHeaderCellDef>Name</th>
           <td mat-cell *matCellDef="let element">
-            <div class="name-cell">{{element.name}}</div>
-            <div class="muted id-line">{{element.id}}</div>
+            <div class="name-cell">{{element.title || element.name}}</div>
+            <div class="muted id-line">{{element.title ? element.name + ' · ' + element.id : element.id}}</div>
           </td>
         </ng-container>
 

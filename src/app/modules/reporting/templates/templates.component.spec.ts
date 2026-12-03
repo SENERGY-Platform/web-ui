@@ -170,6 +170,21 @@ describe('TemplatesComponent', () => {
         fixture.destroy();
     }));
 
+    it('should find a template by its title', fakeAsync(() => {
+        spyOn(reportingService, 'getTemplates').and.returnValue(of({ data: [
+            { id: 't1', name: 'device_state', title: 'Geraetestatus', type: 'pdf' },
+            { id: 't2', name: 'energy_consumption', type: 'xlsx' },
+        ] as TemplateModel[] }));
+        fixture.detectChanges();
+        tick(300);
+
+        searchbarService.changeMessage('geraete');
+        tick(300);
+
+        expect(component.templatesDataSource.data.map((t: TemplateModel) => t.id)).toEqual(['t1']);
+        fixture.destroy();
+    }));
+
     it('should find a template by a word of its description', fakeAsync(() => {
         spyOn(reportingService, 'getTemplates').and.returnValue(of({ data: [
             { id: 't1', name: 'Energy Template', type: 'pdf', description: 'Monthly consumption per site.' },
