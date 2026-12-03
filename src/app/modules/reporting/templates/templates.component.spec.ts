@@ -148,16 +148,12 @@ describe('TemplatesComponent', () => {
         fixture.destroy();
     }));
 
-    it('should show the origin only where the user has templates of their own', fakeAsync(() => {
+    it('should show the origin of a list that holds standard templates only', fakeAsync(() => {
+        spyOn(reportingService, 'getTemplates').and.returnValue(of({ data: [{ id: 't1', name: 'Energy Template', type: 'pdf' }] as TemplateModel[] }));
         fixture.detectChanges();
         tick(300);
+
         expect(component.displayedColumns).toContain('own');
-
-        spyOn(reportingService, 'getTemplates').and.returnValue(of({ data: [{ id: 't1', name: 'Energy Template', type: 'pdf' }] as TemplateModel[] }));
-        component.refresh();
-        tick(300);
-
-        expect(component.displayedColumns).not.toContain('own');
         fixture.destroy();
     }));
 
@@ -170,7 +166,7 @@ describe('TemplatesComponent', () => {
         component.refresh();
         tick(300);
 
-        expect(component.displayedColumns).toEqual(['name', 'description', 'type', 'actions']);
+        expect(component.displayedColumns).toEqual(['name', 'description', 'type', 'own', 'actions']);
         fixture.destroy();
     }));
 

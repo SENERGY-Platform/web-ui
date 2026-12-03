@@ -185,8 +185,9 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
     }
 
     /**
-     * The origin only tells something apart where the user has templates of their own,
-     * so the column stays away from an installation that has none.
+     * The origin is shown for every template, also where they are all standard ones:
+     * that a template cannot be changed is what the reader has to see, and a list
+     * without the column says nothing about it at all.
      */
     private setColumns() {
         const columns = ['name'];
@@ -194,10 +195,7 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
         if (this.templates.some((template: TemplateModel) => !!template.description)) {
             columns.push('description');
         }
-        columns.push('type');
-        if (this.templates.some((template: TemplateModel) => template.own === true)) {
-            columns.push('own');
-        }
+        columns.push('type', 'own');
         if (this.userMayCreate || this.userMayDelete) {
             columns.push('actions');
         }

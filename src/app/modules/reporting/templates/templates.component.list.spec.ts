@@ -82,7 +82,7 @@ describe('TemplatesComponent list', () => {
         init(false);
 
         expect(fixture.nativeElement.querySelector('tr.clickable-row')).toBeNull();
-        expect(component.displayedColumns).toEqual(['name', 'type']);
+        expect(component.displayedColumns).toEqual(['name', 'type', 'own']);
     }));
 
     it('shows the id muted under the name and the type as a chip', fakeAsync(() => {
