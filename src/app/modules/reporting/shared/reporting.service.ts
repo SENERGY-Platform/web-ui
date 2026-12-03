@@ -189,6 +189,13 @@ export class ReportingService {
             );
     }
 
+    deleteTemplate(id: string): Observable<HttpResponse<string> | null> {
+        return this.http.delete<string>(this.templateUrl + '/' + id, {observe: 'response'})
+            .pipe(
+                catchError(this.errorHandlerService.handleErrorWithSnackBar('Template could not be deleted', ReportingService.name, 'deleteTemplate: Error', null)),
+            );
+    }
+
     deleteReportFile(reportId: string, fileId: string): Observable<HttpResponse<string> | null> {
         return this.http.delete<string>(this.reportFileUrl + '/' + reportId + '/' + fileId, {observe: 'response'})
             .pipe(
@@ -206,6 +213,10 @@ export class ReportingService {
 
     userHasDeleteReportAuthorization(): boolean {
         return this.ladonService.getUserAuthorizationsForURI(this.reportUrl)?.DELETE === true;
+    }
+
+    userHasDeleteTemplateAuthorization(): boolean {
+        return this.ladonService.getUserAuthorizationsForURI(this.templateUrl)?.DELETE === true;
     }
 
     userHasReadReportFileAuthorization(): boolean {

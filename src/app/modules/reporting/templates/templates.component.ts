@@ -37,6 +37,7 @@ import { MatIconButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { Router } from '@angular/router';
 import { MatMenu, MatMenuItem, MatMenuTrigger } from '@angular/material/menu';
+import { DialogsService } from '../../../core/services/dialogs.service';
 
 @Component({
     selector: 'senergy-reporting-templates',
@@ -54,6 +55,7 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
     private preferencesService = inject(PreferencesService);
     private router = inject(Router);
     private urlState = inject(UrlStateService);
+    private dialogsService = inject(DialogsService);
 
     @ViewChild('paginator', { static: false }) paginator!: MatPaginator;
     @ViewChild(MatSort, { static: false }) sort?: MatSort;
@@ -62,6 +64,7 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
     templatesDataSource = new MatTableDataSource<TemplateModel>();
     displayedColumns: string[] = ['name', 'type'];
     userMayCreate = false;
+    userMayDelete = false;
     searchText = '';
     pageSize = this.preferencesService.pageSize;
     pageIndex = 0;
@@ -78,11 +81,9 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
             this.sortDirection = sort.direction;
         }
         this.pageIndex = this.urlState.getPage();
-        // Preview and creating a report are both behind the create right, so the menu only exists with it.
+        // Preview and creating a report are both behind the create right.
         this.userMayCreate = this.reportingService.userHasCreateReportAuthorization();
-        if (this.userMayCreate) {
-            this.displayedColumns.push('actions');
-        }
+        this.userMayDelete = this.reportingService.userHasDeleteTemplateAuthorization();
         this.initSearch();
     }
 
@@ -130,6 +131,33 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
         });
     }
 
+    /**
+     * Deletes one of the user's own templates. The service refuses any other, so the
+     * action is only offered for a template the list marks as the user's own.
+     */
+    deleteTemplate($event: Event, template: TemplateModel) {
+        $event.stopPropagation();
+        this.dialogsService
+            .openDeleteDialog('template ' + template.name)
+            .afterClosed()
+            .subscribe((deleteTemplate: boolean | undefined) => {
+                if (!deleteTemplate) {
+                    return;
+                }
+                this.reportingService.deleteTemplate(template.id).subscribe((resp) => {
+                    if (resp === null) {
+                        return;
+                    }
+                    this.snackBar.open('Template deleted', 'TemplateDelete', {
+                        duration: 3000,
+                    });
+                    this.templates = this.templates.filter((t: TemplateModel) => t.id !== template.id);
+                    // through the filter, so the shortened list keeps the search as it does on a load
+                    this.filter(this.searchText);
+                });
+            });
+    }
+
     private initSearch() {
         // the first search is the one the page was opened with, so it keeps the page from the URL
         let opening = true;
@@ -151,8 +179,24 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
         this.ready = false;
         return this.reportingService.getTemplates().pipe(map((resp: TemplateListResponseModel | null) => {
             this.templates = resp?.data || [];
+            this.setColumns();
             this.ready = true;
         }));
+    }
+
+    /**
+     * The origin only tells something apart where the user has templates of their own,
+     * so the column stays away from an installation that has none.
+     */
+    private setColumns() {
+        const columns = ['name', 'type'];
+        if (this.templates.some((template: TemplateModel) => template.own === true)) {
+            columns.push('own');
+        }
+        if (this.userMayCreate || this.userMayDelete) {
+            columns.push('actions');
+        }
+        this.displayedColumns = columns;
     }
 
     private filter(searchText: string) {

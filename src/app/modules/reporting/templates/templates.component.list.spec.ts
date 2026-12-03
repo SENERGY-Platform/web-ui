@@ -36,9 +36,10 @@ describe('TemplatesComponent list', () => {
     const templates = [{ id: 't1', name: 'Energy', type: 'pdf' }, { id: 't2', name: 'Water', type: 'docx' }] as TemplateModel[];
 
     function init(mayCreate = true) {
-        service = jasmine.createSpyObj<ReportingService>('ReportingService', ['getTemplates', 'getTemplatePreviewFile', 'userHasCreateReportAuthorization']);
+        service = jasmine.createSpyObj<ReportingService>('ReportingService', ['getTemplates', 'getTemplatePreviewFile', 'userHasCreateReportAuthorization', 'userHasDeleteTemplateAuthorization']);
         service.getTemplates.and.returnValue(of({ data: templates }));
         service.userHasCreateReportAuthorization.and.returnValue(mayCreate);
+        service.userHasDeleteTemplateAuthorization.and.returnValue(false);
         TestBed.configureTestingModule({
             schemas: [NO_ERRORS_SCHEMA],
             imports: [NoopAnimationsModule, MatSnackBarModule, TemplatesComponent],

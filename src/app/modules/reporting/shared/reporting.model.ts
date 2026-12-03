@@ -31,6 +31,8 @@ export interface TemplateModel {
     name: string;
     type: string;
     data: TemplateDataModel | undefined;
+    /** True for a template in the user's own folder, the only ones the service lets them delete. */
+    own?: boolean;
 }
 
 export interface TemplateDataModel {

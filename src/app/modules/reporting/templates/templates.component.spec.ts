@@ -26,17 +26,19 @@ import { MatTableModule } from '@angular/material/table';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { Observable, of } from 'rxjs';
+import { HttpResponse } from '@angular/common/http';
 
 import { TemplatesComponent } from './templates.component';
 import { ReportingService } from '../shared/reporting.service';
 import { TemplateModel } from '../shared/reporting.model';
 import { CoreModule } from '../../../core/core.module';
 import { SearchbarService } from '../../../core/components/searchbar/shared/searchbar.service';
+import { DialogsService } from '../../../core/services/dialogs.service';
 import { provideRouter } from '@angular/router';
 
 const templates = [
     { id: 't1', name: 'Energy Template', type: 'pdf' },
-    { id: 't2', name: 'Water Template', type: 'docx' },
+    { id: 't2', name: 'Water Template', type: 'docx', own: true },
 ] as TemplateModel[];
 
 class MockReportingService {
@@ -53,12 +55,29 @@ class MockReportingService {
     userHasCreateReportAuthorization(): boolean {
         return true;
     }
+
+    userHasDeleteTemplateAuthorization(): boolean {
+        return true;
+    }
+
+    deleteTemplate(_id: string): Observable<HttpResponse<string> | null> {
+        return of({} as HttpResponse<string>);
+    }
+}
+
+class MockDialogsService {
+    confirmed = true;
+
+    openDeleteDialog(_text: string): any {
+        return { afterClosed: () => of(this.confirmed) };
+    }
 }
 
 describe('TemplatesComponent', () => {
     let component: TemplatesComponent;
     let fixture: ComponentFixture<TemplatesComponent>;
     let reportingService: MockReportingService;
+    let dialogsService: MockDialogsService;
     let searchbarService: SearchbarService;
 
     beforeEach(waitForAsync(() => {
@@ -80,11 +99,13 @@ describe('TemplatesComponent', () => {
             providers: [
                 provideRouter([]),
                 { provide: ReportingService, useClass: MockReportingService },
+                { provide: DialogsService, useClass: MockDialogsService },
             ],
         }).compileComponents();
         fixture = TestBed.createComponent(TemplatesComponent);
         component = fixture.componentInstance;
         reportingService = TestBed.inject(ReportingService) as unknown as MockReportingService;
+        dialogsService = TestBed.inject(DialogsService) as unknown as MockDialogsService;
         searchbarService = TestBed.inject(SearchbarService);
     }));
 
@@ -124,6 +145,44 @@ describe('TemplatesComponent', () => {
 
         expect(component.downloading).toBe(false);
         expect(component.ready).toBe(true);
+        fixture.destroy();
+    }));
+
+    it('should show the origin only where the user has templates of their own', fakeAsync(() => {
+        fixture.detectChanges();
+        tick(300);
+        expect(component.displayedColumns).toContain('own');
+
+        spyOn(reportingService, 'getTemplates').and.returnValue(of({ data: [{ id: 't1', name: 'Energy Template', type: 'pdf' }] as TemplateModel[] }));
+        component.refresh();
+        tick(300);
+
+        expect(component.displayedColumns).not.toContain('own');
+        fixture.destroy();
+    }));
+
+    it('should remove a deleted template from the list', fakeAsync(() => {
+        fixture.detectChanges();
+        tick(300);
+
+        component.deleteTemplate(new MouseEvent('click'), templates[1]);
+        tick(300);
+
+        expect(component.templatesDataSource.data.map((t: TemplateModel) => t.id)).toEqual(['t1']);
+        fixture.destroy();
+    }));
+
+    it('should keep a template that the user did not confirm deleting', fakeAsync(() => {
+        fixture.detectChanges();
+        tick(300);
+        dialogsService.confirmed = false;
+        const deleteSpy = spyOn(reportingService, 'deleteTemplate').and.callThrough();
+
+        component.deleteTemplate(new MouseEvent('click'), templates[1]);
+        tick(300);
+
+        expect(deleteSpy).not.toHaveBeenCalled();
+        expect(component.templatesDataSource.data.length).toBe(2);
         fixture.destroy();
     }));
 
