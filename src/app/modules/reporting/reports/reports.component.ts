@@ -41,6 +41,7 @@ import { MatMenu, MatMenuItem, MatMenuTrigger } from '@angular/material/menu';
 import { Router, RouterLink } from '@angular/router';
 import { MatIcon } from '@angular/material/icon';
 import { DatePipe } from '@angular/common';
+import { PermissionsDialogService } from '../../permissions/shared/permissions-dialog.service';
 
 @Component({
     selector: 'senergy-reporting-reports',
@@ -59,6 +60,7 @@ export class ReportsComponent implements OnInit, AfterViewInit {
     private preferencesService = inject(PreferencesService);
     private router = inject(Router);
     private urlState = inject(UrlStateService);
+    private permissionsDialogService = inject(PermissionsDialogService);
 
     @ViewChild('paginator', { static: false }) paginator!: MatPaginator;
     @ViewChild(MatSort, { static: false }) sort?: MatSort;
@@ -90,9 +92,6 @@ export class ReportsComponent implements OnInit, AfterViewInit {
         this.userMayReadFiles = this.reportingService.userHasReadReportFileAuthorization();
         this.userMayUpdate = this.reportingService.userHasUpdateReportAuthorization();
         this.userMayDelete = this.reportingService.userHasDeleteReportAuthorization();
-        if (this.userMayReadFiles || this.userMayUpdate || this.userMayDelete) {
-            this.displayedColumns.push('actions');
-        }
         this.initSearch();
     }
 
@@ -150,6 +149,25 @@ export class ReportsComponent implements OnInit, AfterViewInit {
         this.reload().subscribe(() => this.filter(this.searchText));
     }
 
+    /**
+     * A service that does not send mayAdministrate yet lists only the caller's own reports, so
+     * every listed one is theirs to delete. The fallback keeps the action there until the new
+     * service is rolled out.
+     */
+    canDelete(report: ReportModel): boolean {
+        return this.userMayDelete && (report.mayAdministrate ?? true);
+    }
+
+    canShare(report: ReportModel): boolean {
+        return report.id !== undefined && !!report.mayAdministrate;
+    }
+
+    share(report: ReportModel) {
+        if (report.id !== undefined) {
+            this.permissionsDialogService.openPermissionV2Dialog('reports', report.id, report.name || '');
+        }
+    }
+
     deleteReport(report: ReportModel) {
         if (report.id === undefined) {
             return;
@@ -197,8 +215,18 @@ export class ReportsComponent implements OnInit, AfterViewInit {
         this.ready = false;
         return this.reportingService.getReports().pipe(map((resp: ReportListResponseModel | null) => {
             this.reports = resp?.data || [];
+            this.setColumns();
             this.ready = true;
         }));
+    }
+
+    /** The menu holds an entry for the rights of the user and for the reports they administrate. */
+    private setColumns() {
+        const columns = ['name', 'templateName', 'files', 'createdAt', 'updatedAt'];
+        if (this.userMayReadFiles || this.userMayUpdate || this.reports.some((report: ReportModel) => this.canDelete(report) || this.canShare(report))) {
+            columns.push('actions');
+        }
+        this.displayedColumns = columns;
     }
 
     private filter(searchText: string) {

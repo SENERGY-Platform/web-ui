@@ -38,6 +38,7 @@ import { MatIcon } from '@angular/material/icon';
 import { Router } from '@angular/router';
 import { MatMenu, MatMenuItem, MatMenuTrigger } from '@angular/material/menu';
 import { DialogsService } from '../../../core/services/dialogs.service';
+import { PermissionsDialogService } from '../../permissions/shared/permissions-dialog.service';
 
 @Component({
     selector: 'senergy-reporting-templates',
@@ -56,6 +57,7 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
     private router = inject(Router);
     private urlState = inject(UrlStateService);
     private dialogsService = inject(DialogsService);
+    private permissionsDialogService = inject(PermissionsDialogService);
 
     @ViewChild('paginator', { static: false }) paginator!: MatPaginator;
     @ViewChild(MatSort, { static: false }) sort?: MatSort;
@@ -132,9 +134,24 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
     }
 
     /**
-     * Deletes one of the user's own templates. The service refuses any other, so the
-     * action is only offered for a template the list marks as the user's own.
+     * A shared template is an own template, but not every user it is shared with may delete it,
+     * so the right comes from mayAdministrate and not from own. A service that does not send the
+     * field yet still decides by the folder, where every own template is the caller's, so the
+     * fallback keeps the action there instead of making it vanish until the rollout.
      */
+    canDelete(template: TemplateModel): boolean {
+        return this.userMayDelete && (template.mayAdministrate ?? !!template.own);
+    }
+
+    canShare(template: TemplateModel): boolean {
+        return !!template.mayAdministrate;
+    }
+
+    share(template: TemplateModel) {
+        this.permissionsDialogService.openPermissionV2Dialog('report-templates', template.id, template.name || '');
+    }
+
+    /** Deletes a template. The service refuses it without the administrate permission, which the list reports as mayAdministrate. */
     deleteTemplate($event: Event, template: TemplateModel) {
         $event.stopPropagation();
         this.dialogsService
@@ -196,7 +213,7 @@ export class TemplatesComponent implements OnInit, AfterViewInit {
             columns.push('description');
         }
         columns.push('type', 'own');
-        if (this.userMayCreate || this.userMayDelete) {
+        if (this.userMayCreate || this.templates.some((template: TemplateModel) => this.canDelete(template) || this.canShare(template))) {
             columns.push('actions');
         }
         this.displayedColumns = columns;

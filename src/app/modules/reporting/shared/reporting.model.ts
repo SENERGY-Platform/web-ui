@@ -33,6 +33,8 @@ export interface TemplateModel {
     data: TemplateDataModel | undefined;
     /** True for a template in the user's own folder, the only ones the service lets them delete. */
     own?: boolean;
+    /** The caller may delete the template and change who it is shared with. */
+    mayAdministrate?: boolean;
     /** One or two sentences on what the template produces. Not every template has one. */
     description?: string;
     /**
@@ -101,6 +103,8 @@ export interface ReportModel {
     emailHTML?: string;
     createdAt: string;
     updatedAt: string;
+    /** The caller may delete the report and change who it is shared with. */
+    mayAdministrate?: boolean;
 }
 
 export interface ReportFileModel {

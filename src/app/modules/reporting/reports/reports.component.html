@@ -80,7 +80,10 @@
               @if (userMayReadFiles) {
                 <button mat-menu-item [disabled]="!hasFiles(element)" (click)="openFiles(element)"><mat-icon>folder</mat-icon> Files</button>
               }
-              @if (userMayDelete) {
+              @if (canShare(element)) {
+                <button mat-menu-item (click)="share(element)"><mat-icon>share</mat-icon> Share</button>
+              }
+              @if (canDelete(element)) {
                 <button mat-menu-item class="danger" (click)="deleteReport(element)"><mat-icon>delete</mat-icon> Delete</button>
               }
             </mat-menu>

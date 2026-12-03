@@ -35,6 +35,7 @@ import { CoreModule } from '../../../core/core.module';
 import { SearchbarService } from '../../../core/components/searchbar/shared/searchbar.service';
 import { DialogsService } from '../../../core/services/dialogs.service';
 import { provideRouter } from '@angular/router';
+import { PermissionsDialogService } from '../../permissions/shared/permissions-dialog.service';
 
 const reports = [
     { id: 'r1', name: 'Energy Report', templateName: 'energy' },
@@ -85,6 +86,7 @@ describe('ReportsComponent', () => {
     let reportingService: MockReportingService;
     let dialogsService: MockDialogsService;
     let searchbarService: SearchbarService;
+    const permissionsDialogService = jasmine.createSpyObj<PermissionsDialogService>('PermissionsDialogService', ['openPermissionV2Dialog']);
 
     beforeEach(waitForAsync(() => {
         TestBed.configureTestingModule({
@@ -106,6 +108,7 @@ describe('ReportsComponent', () => {
                 provideRouter([]),
                 { provide: ReportingService, useClass: MockReportingService },
                 { provide: DialogsService, useClass: MockDialogsService },
+                { provide: PermissionsDialogService, useValue: permissionsDialogService },
             ],
         }).compileComponents();
         fixture = TestBed.createComponent(ReportsComponent);
@@ -179,4 +182,47 @@ describe('ReportsComponent', () => {
         expect(component.reportsDataSource.data.length).toBe(2);
         fixture.destroy();
     }));
+
+    it('should offer delete and share only for a report the user may administrate', () => {
+        fixture.detectChanges();
+        const administrated = { id: 'r3', name: 'Mine', mayAdministrate: true } as ReportModel;
+        const sharedWithMe = { id: 'r4', name: 'Theirs', mayAdministrate: false } as ReportModel;
+
+        expect(component.canDelete(administrated)).toBe(true);
+        expect(component.canShare(administrated)).toBe(true);
+        expect(component.canDelete(sharedWithMe)).toBe(false);
+        expect(component.canShare(sharedWithMe)).toBe(false);
+        expect(component.canShare(reports[0])).toBe(false);
+    });
+
+    it('falls back to deletable while the service sends no mayAdministrate', () => {
+        fixture.detectChanges();
+
+        // the old service lists only the caller's own reports, so a listed one is theirs to delete
+        expect(component.canDelete(reports[0])).toBe(true);
+        expect(component.canShare(reports[0])).toBe(false);
+    });
+
+    it('should not offer delete without the delete right even with mayAdministrate', () => {
+        spyOn(reportingService, 'userHasDeleteReportAuthorization').and.returnValue(false);
+        fixture.detectChanges();
+
+        expect(component.canDelete({ id: 'r3', name: 'Mine', mayAdministrate: true } as ReportModel)).toBe(false);
+    });
+
+    it('should show the actions column for a report the user may administrate without any other right', fakeAsync(() => {
+        reportingService.authorized = false;
+        spyOn(reportingService, 'getReports').and.returnValue(of({ data: [{ id: 'r3', name: 'Mine', mayAdministrate: true }] as ReportModel[] }));
+        fixture.detectChanges();
+        tick(300);
+
+        expect(component.displayedColumns).toContain('actions');
+        fixture.destroy();
+    }));
+
+    it('should open the permissions dialog of the reports topic', () => {
+        component.share({ id: 'r3', name: 'Mine' } as ReportModel);
+
+        expect(permissionsDialogService.openPermissionV2Dialog).toHaveBeenCalledWith('reports', 'r3', 'Mine');
+    });
 });

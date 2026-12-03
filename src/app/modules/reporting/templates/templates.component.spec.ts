@@ -35,6 +35,7 @@ import { CoreModule } from '../../../core/core.module';
 import { SearchbarService } from '../../../core/components/searchbar/shared/searchbar.service';
 import { DialogsService } from '../../../core/services/dialogs.service';
 import { provideRouter } from '@angular/router';
+import { PermissionsDialogService } from '../../permissions/shared/permissions-dialog.service';
 
 const templates = [
     { id: 't1', name: 'Energy Template', type: 'pdf' },
@@ -79,6 +80,7 @@ describe('TemplatesComponent', () => {
     let reportingService: MockReportingService;
     let dialogsService: MockDialogsService;
     let searchbarService: SearchbarService;
+    const permissionsDialogService = jasmine.createSpyObj<PermissionsDialogService>('PermissionsDialogService', ['openPermissionV2Dialog']);
 
     beforeEach(waitForAsync(() => {
         TestBed.configureTestingModule({
@@ -100,6 +102,7 @@ describe('TemplatesComponent', () => {
                 provideRouter([]),
                 { provide: ReportingService, useClass: MockReportingService },
                 { provide: DialogsService, useClass: MockDialogsService },
+                { provide: PermissionsDialogService, useValue: permissionsDialogService },
             ],
         }).compileComponents();
         fixture = TestBed.createComponent(TemplatesComponent);
@@ -225,6 +228,17 @@ describe('TemplatesComponent', () => {
         fixture.destroy();
     }));
 
+    it('falls back to own while the service sends no mayAdministrate', fakeAsync(() => {
+        fixture.detectChanges();
+        tick(300);
+
+        expect(component.canDelete({ id: 't1', name: 'own one', own: true } as TemplateModel)).toBe(true);
+        expect(component.canDelete({ id: 't2', name: 'standard one' } as TemplateModel)).toBe(false);
+        // the share dialog needs a permission the old service cannot report
+        expect(component.canShare({ id: 't1', name: 'own one', own: true } as TemplateModel)).toBe(false);
+        fixture.destroy();
+    }));
+
     it('should keep the table usable if loading the templates fails', fakeAsync(() => {
         spyOn(reportingService, 'getTemplates').and.returnValue(of(null));
         fixture.detectChanges();
@@ -234,4 +248,43 @@ describe('TemplatesComponent', () => {
         expect(component.templatesDataSource.data.length).toBe(0);
         fixture.destroy();
     }));
+
+    it('should offer delete and share only for a template the user may administrate', () => {
+        fixture.detectChanges();
+        const administrated = { id: 't3', name: 'Shared Template', type: 'pdf', own: true, mayAdministrate: true } as TemplateModel;
+        const sharedWithMe = { id: 't4', name: 'Read-only Template', type: 'pdf', own: true, mayAdministrate: false } as TemplateModel;
+        const standard = templates[0];
+
+        expect(component.canDelete(administrated)).toBe(true);
+        expect(component.canShare(administrated)).toBe(true);
+        // an own template the user may not administrate is no longer deletable
+        expect(component.canDelete(sharedWithMe)).toBe(false);
+        expect(component.canShare(sharedWithMe)).toBe(false);
+        expect(component.canDelete(standard)).toBe(false);
+        expect(component.canShare(standard)).toBe(false);
+    });
+
+    it('should not offer delete without the delete right even with mayAdministrate', () => {
+        spyOn(reportingService, 'userHasDeleteTemplateAuthorization').and.returnValue(false);
+        fixture.detectChanges();
+
+        expect(component.canDelete({ id: 't3', name: 'x', type: 'pdf', mayAdministrate: true } as TemplateModel)).toBe(false);
+    });
+
+    it('should show the actions column for a template the user may administrate without the create right', fakeAsync(() => {
+        spyOn(reportingService, 'userHasCreateReportAuthorization').and.returnValue(false);
+        spyOn(reportingService, 'userHasDeleteTemplateAuthorization').and.returnValue(false);
+        spyOn(reportingService, 'getTemplates').and.returnValue(of({ data: [{ id: 't3', name: 'Shared Template', type: 'pdf', own: true, mayAdministrate: true }] as TemplateModel[] }));
+        fixture.detectChanges();
+        tick(300);
+
+        expect(component.displayedColumns).toContain('actions');
+        fixture.destroy();
+    }));
+
+    it('should open the permissions dialog of the report-templates topic', () => {
+        component.share({ id: 't3', name: 'Shared Template', type: 'pdf' } as TemplateModel);
+
+        expect(permissionsDialogService.openPermissionV2Dialog).toHaveBeenCalledWith('report-templates', 't3', 'Shared Template');
+    });
 });
