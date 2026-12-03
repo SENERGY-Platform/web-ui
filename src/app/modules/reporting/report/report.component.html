@@ -134,6 +134,11 @@
                 </mat-form-field>
               </div>
             </senergy-form-section>
+            <senergy-form-section title="Map" hint="Plan image of a location and where devices sit on it. Stored at the location and the devices, not in this report, so other reports and dashboards can use it.">
+              <button sectionActions matButton="outlined" type="button" (click)="openMapDialog()">
+                <mat-icon>map</mat-icon>Edit map
+              </button>
+            </senergy-form-section>
             <senergy-form-section title="E-mail" hint="Sent with the report file to every address below.">
               <button sectionActions matButton="outlined" type="button" (click)="addEmailAddress()">
                 <mat-icon>add</mat-icon>Add address

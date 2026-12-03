@@ -72,7 +72,7 @@ import { ColorPickerDirective } from 'ngx-color-picker';
 import { Map as OlMap, View } from 'ol';
 import { useGeographic } from 'ol/proj';
 import { MapComponent } from '../../../modules/devices/map/map.component';
-import { basemapAttribution, basemapLayer, MapSection, moveIntoSection, renderSection } from '../shared/floorplan-map';
+import { basemapAttribution, basemapLayer, MapSection, moveIntoSection, renderSection } from 'src/app/core/map/basemap-section';
 import { PhotonHit, photonMinQueryLength, PhotonService } from 'src/app/core/services/photon.service';
 import { MatAutocomplete, MatAutocompleteTrigger } from '@angular/material/autocomplete';
 import { MatOption } from '@angular/material/core';

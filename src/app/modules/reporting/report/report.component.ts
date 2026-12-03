@@ -16,6 +16,7 @@
 
 import { Component, OnDestroy, OnInit, ChangeDetectionStrategy, inject } from '@angular/core';
 import { AbstractControl, FormArray, FormControl, FormGroup, Validators, FormsModule, ReactiveFormsModule } from '@angular/forms';
+import { MatDialog } from '@angular/material/dialog';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { UtilService } from 'src/app/core/services/util.service';
 import {
@@ -64,6 +65,8 @@ import { MatErrorMessagesDirective } from '../../../core/directives/matError.dir
 import { ReportObjectComponent } from './report-object/report-object.component';
 import { MatProgressBar } from '@angular/material/progress-bar';
 import { DatePipe } from '@angular/common';
+import { dialogSize } from '../../../core/dialog-size';
+import { ReportMapDialogComponent } from '../map-dialog/report-map-dialog.component';
 
 @Component({
     selector: 'senergy-reporting-new',
@@ -80,6 +83,7 @@ export class ReportComponent implements OnInit, OnDestroy {
     private reportingService = inject(ReportingService);
     private router = inject(Router);
     private viewService = inject(ReportObjectViewService);
+    private dialog = inject(MatDialog);
 
 
     reportId: string | null = null;
@@ -180,6 +184,11 @@ export class ReportComponent implements OnInit, OnDestroy {
             return this.validationErrors.length + ' missing input(s), see the list above the form.';
         }
         return 'Unsaved changes';
+    }
+
+    /** The plan and the positions belong to location and devices, so this changes nothing in the report. */
+    openMapDialog() {
+        this.dialog.open(ReportMapDialogComponent, dialogSize('xl'));
     }
 
     get settingsSelected(): boolean {

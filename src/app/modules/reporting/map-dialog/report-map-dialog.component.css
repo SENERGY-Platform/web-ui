@@ -1,0 +1,72 @@
+.hint, .empty {
+  color: var(--mat-sys-on-surface-variant);
+  font-size: var(--app-text-xs);
+}
+
+.warning {
+  color: var(--mat-sys-error);
+}
+
+.full-width {
+  width: 100%;
+}
+
+.image-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.image-wrapper {
+  width: 100%;
+  height: 360px;
+  margin: 8px 0;
+}
+
+canvas {
+  display: block;
+  touch-action: none;
+}
+
+.placing {
+  cursor: crosshair;
+}
+
+.map-section {
+  position: relative;
+  width: min(100%, calc(360px * var(--aspect-ratio)));
+  aspect-ratio: var(--aspect-ratio);
+}
+
+.map-controls {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  .mat-mdc-icon-button {
+    background: var(--mat-sys-surface);
+    box-shadow: var(--mat-sys-level1);
+  }
+}
+
+.device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px;
+
+  &.selected {
+    background: var(--mat-sys-secondary-container);
+  }
+}
+
+.number {
+  display: inline-block;
+  min-width: 1.5em;
+  font-weight: 500;
+}

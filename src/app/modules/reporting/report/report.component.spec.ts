@@ -21,7 +21,8 @@ import { ReactiveFormsModule } from '@angular/forms';
 import { HttpResponse } from '@angular/common/http';
 import { ActivatedRoute, Router, convertToParamMap } from '@angular/router';
 import { MatCardModule } from '@angular/material/card';
-import { MatDialogModule } from '@angular/material/dialog';
+import { MatDialog, MatDialogModule } from '@angular/material/dialog';
+import { ReportMapDialogComponent } from '../map-dialog/report-map-dialog.component';
 import { MatExpansionModule } from '@angular/material/expansion';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
@@ -195,6 +196,20 @@ describe('ReportComponent', () => {
             expect(component.ready).toBe(true);
             expect(component.template.name).toBe('Template t1');
             expect(component.dataForm.controls['consumption']).toBeDefined();
+        });
+
+        it('should offer the map for any template and change nothing in the report by opening it', () => {
+            const dialog = TestBed.inject(MatDialog);
+            const open = spyOn(dialog, 'open');
+            fixture.detectChanges();
+            const before = JSON.stringify(component.form.getRawValue());
+
+            const button = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button'))
+                .find(b => b.textContent?.includes('Edit map'));
+            button?.click();
+
+            expect(open.calls.mostRecent().args[0]).toBe(ReportMapDialogComponent);
+            expect(JSON.stringify(component.form.getRawValue())).toBe(before);
         });
 
         it('should require a report name', () => {

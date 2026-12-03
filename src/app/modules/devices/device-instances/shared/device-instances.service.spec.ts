@@ -48,6 +48,20 @@ describe('DeviceInstancesService', () => {
         expect(service.convertToShortId(undefined)).toBe('');
     });
 
+    describe('updateDeviceInstanceAttributesOfOrigin', () => {
+        it('replaces only the attributes of the given origin', () => {
+            const httpMock = TestBed.inject(HttpTestingController);
+            const attributes: Attribute[] = [{ key: 'a', value: '1', origin: 'web-ui' }, { key: 'd', value: '2', origin: 'default' }];
+            service.updateDeviceInstanceAttributesOfOrigin('urn:dev:1', attributes, 'web-ui').subscribe();
+            const req = httpMock.expectOne(r => r.url.includes('/devices/'));
+            expect(req.request.method).toBe('PUT');
+            expect(req.request.url).toBe(environment.deviceRepoUrl + '/devices/urn%3Adev%3A1/attributes?update-only-same-origin-attributes=web-ui');
+            expect(req.request.body).toEqual([{ key: 'a', value: '1', origin: 'web-ui' }]);
+            req.flush({});
+            httpMock.verify();
+        });
+    });
+
     describe('asks device-selection for selectables with the criteria in the body', () => {
         const criteria = [{ function_id: 'function-1', aspect_ids: ['aspect-1'] }];
         const url = environment.deviceSelectionUrl + '/v2/query/selectables';

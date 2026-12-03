@@ -130,6 +130,16 @@ export class DeviceInstancesService {
             .pipe(catchError(this.errorHandlerService.handleError(DeviceInstancesService.name, 'updateDeviceInstanceDisplayName', null)));
     }
 
+    /**
+     * Replaces the attributes of the given origin only, the device keeps those of every other origin. The
+     * list has to hold every attribute of that origin that is to stay, as the ones missing from it are removed.
+     */
+    updateDeviceInstanceAttributesOfOrigin(deviceId: string, attributes: Attribute[], origin: string) {
+        return this.http
+            .put<DeviceInstanceModel>(environment.deviceRepoUrl + '/devices/' + encodeURIComponent(deviceId) + '/attributes?update-only-same-origin-attributes=' + encodeURIComponent(origin), this.withoutDefaultAttributes(attributes))
+            .pipe(catchError(this.errorHandlerService.handleError(DeviceInstancesService.name, 'updateDeviceInstanceAttributesOfOrigin', null)));
+    }
+
     private sameOriginAttributesQuery(updateOnlySameOriginAttributes: boolean): string {
         return updateOnlySameOriginAttributes ? '?update-only-same-origin-attributes=shared,web-ui' : '';
     }

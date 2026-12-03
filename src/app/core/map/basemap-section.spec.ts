@@ -15,7 +15,7 @@
  */
 
 import Map from 'ol/Map';
-import { basemapAttribution, mapSnapshot, moveIntoSection } from './floorplan-map';
+import { basemapAttribution, mapSnapshot, moveIntoSection } from './basemap-section';
 
 describe('mapSnapshot', () => {
     /** a map of 40 x 20 CSS pixels whose single layer canvas has twice the resolution, left half red, right half blue */
