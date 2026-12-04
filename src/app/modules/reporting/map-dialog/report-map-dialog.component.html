@@ -63,6 +63,10 @@
     }
 
     @if (selectingSection) {
+      <mat-button-toggle-group class="background-toggle" aria-label="Background" [value]="background" (change)="setBackground($event.value)">
+        <mat-button-toggle value="map">Map</mat-button-toggle>
+        <mat-button-toggle value="aerial">Aerial</mat-button-toggle>
+      </mat-button-toggle-group>
       @if (maySearchSection) {
         <mat-form-field class="full-width">
           <mat-label>Search address</mat-label>
@@ -81,7 +85,7 @@
           <button mat-icon-button type="button" (click)="zoomSection(-1)" matTooltip="Zoom out" matTooltipPosition="left"><mat-icon>remove</mat-icon></button>
         </div>
       </div>
-      <p class="hint">{{attribution}}</p>
+      <p class="hint attribution">{{attribution}}</p>
     }
 
     @if (image === null && !selectingSection) {

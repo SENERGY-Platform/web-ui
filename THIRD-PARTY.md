@@ -71,3 +71,17 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Federal state outlines (Natural Earth)
+
+| | |
+|---|---|
+| Licence | Public domain |
+| Source | https://www.naturalearthdata.com, Admin 1 states and provinces at 1:10m |
+| Used by | `src/app/core/map/federal-states.json`, read by `src/app/core/map/orthophoto-sources.ts` |
+| Recorded | 2026-12-04 |
+
+The outlines of the sixteen German federal states, used to decide which state services a map section touches and
+therefore whom to credit. The data was reduced to Germany (`adm0_a3 = DEU`), simplified with Douglas-Peucker at
+0.004 degrees and rounded to three decimals, so it is accurate to a few hundred metres and is no basis for anything
+that depends on a border. Natural Earth asks for no credit.

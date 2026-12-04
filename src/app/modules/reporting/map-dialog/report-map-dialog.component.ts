@@ -18,6 +18,7 @@ import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, D
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { MatButton, MatIconButton } from '@angular/material/button';
+import { MatButtonToggle, MatButtonToggleGroup } from '@angular/material/button-toggle';
 import { MatDialog, MatDialogActions, MatDialogContent, MatDialogRef } from '@angular/material/dialog';
 import { MatAutocomplete, MatAutocompleteTrigger } from '@angular/material/autocomplete';
 import { MatFormField, MatLabel } from '@angular/material/form-field';
@@ -28,10 +29,11 @@ import { MatSelect } from '@angular/material/select';
 import { MatTooltip } from '@angular/material/tooltip';
 import { ImageCroppedEvent, ImageCropperComponent } from 'ngx-image-cropper';
 import { Map as OlMap, View } from 'ol';
+import BaseLayer from 'ol/layer/Base';
 import { useGeographic } from 'ol/proj';
 import { debounceTime, distinctUntilChanged, forkJoin, map, Observable, of, switchMap } from 'rxjs';
 import { DialogHeaderComponent } from 'src/app/core/components/dialog-header/dialog-header.component';
-import { basemapAttribution, basemapLayer, renderSection } from 'src/app/core/map/basemap-section';
+import { basemapAttribution, basemapLayer, MapBackground, backgroundAttribution, orthophotoLayers, renderSection } from 'src/app/core/map/basemap-section';
 import {
     fitImage, ImageLayout, MAP_POSITION_KEY, MAP_POSITION_ORIGIN, MapPosition, ownAttributesWithMapPosition, readMapPosition, toCanvasPoint, toRelativePosition
 } from 'src/app/core/map/map-position';
@@ -60,7 +62,7 @@ const markerRadius = 10;
     styleUrl: './report-map-dialog.component.css',
     changeDetection: ChangeDetectionStrategy.Eager,
     imports: [DialogHeaderComponent, MatDialogContent, MatDialogActions, MatFormField, MatLabel, MatSelect, MatOption, FormsModule, ReactiveFormsModule,
-        MatButton, MatIconButton, MatIcon, MatTooltip, ImageCropperComponent, MapComponent, MatInput, MatAutocomplete, MatAutocompleteTrigger],
+        MatButton, MatIconButton, MatIcon, MatTooltip, ImageCropperComponent, MapComponent, MatInput, MatAutocomplete, MatAutocompleteTrigger, MatButtonToggleGroup, MatButtonToggle],
 })
 export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestroy {
     private dialogRef = inject<MatDialogRef<ReportMapDialogComponent>>(MatDialogRef);
@@ -75,7 +77,6 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
 
     readonly aspectRatio = sectionSize[0] / sectionSize[1];
     readonly maxImageKilobytes = maxImageBytes / 1024;
-    readonly attribution = basemapAttribution();
     readonly canUpdateImage = this.locationsService.userHasUpdateAuthorization();
     readonly canUpdatePositions = this.deviceInstancesService.userHasUpdateAttributesAuthorization();
 
@@ -93,6 +94,10 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
     croppedImage?: string;
     selectingSection = false;
     sectionMap: OlMap | undefined;
+    background: MapBackground = 'map';
+    /** The credit line below the map, which follows the background and, for the aerial one, the section shown */
+    attribution = basemapAttribution();
+    private backgroundLayers: BaseLayer[] = [];
     maySearchSection = this.photonService.userMaySearch();
     sectionSearch = new FormControl<string | PhotonHit>('');
     sectionHits: PhotonHit[] = [];
@@ -456,13 +461,51 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
                 controls: [],
             });
             const sectionMap = this.sectionMap;
-            basemapLayer().then(
-                layer => sectionMap.addLayer(layer),
-                () => this.errorHandlerService.showErrorInSnackBar('Could not load the map section'));
+            this.showBackground();
+            sectionMap.on('moveend', () => this.updateAttribution());
         }
         this.selectingSection = true;
         // the map gets its element with the next change detection, its size is known only then
         setTimeout(() => this.sectionMap?.updateSize());
+    }
+
+    /** Swaps the background of the section map, keeping the view */
+    setBackground(background: MapBackground) {
+        this.background = background;
+        this.showBackground();
+    }
+
+    private showBackground() {
+        const sectionMap = this.sectionMap;
+        if (sectionMap === undefined) {
+            return;
+        }
+        const background = this.background;
+        const apply = (layers: BaseLayer[]) => {
+            // a slow basemap style can resolve after the user has switched again
+            if (this.background !== background || this.destroyed) {
+                return;
+            }
+            this.backgroundLayers.forEach(layer => sectionMap.removeLayer(layer));
+            this.backgroundLayers = layers;
+            layers.forEach((layer, i) => sectionMap.getLayers().insertAt(i, layer));
+            this.updateAttribution();
+            this.cd.markForCheck();
+        };
+        if (background === 'aerial') {
+            apply(orthophotoLayers());
+        } else {
+            basemapLayer().then(layer => apply([layer]), () => this.errorHandlerService.showErrorInSnackBar('Could not load the map section'));
+        }
+    }
+
+    private updateAttribution() {
+        const view = this.sectionMap?.getView();
+        const size = this.sectionMap?.getSize();
+        this.attribution = view === undefined || size === undefined
+            ? basemapAttribution()
+            : backgroundAttribution(this.background, view.calculateExtent(size), view.getZoom() ?? 0);
+        this.cd.markForCheck();
     }
 
     stopSelectingSection(save: boolean) {
@@ -473,7 +516,7 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
             return;
         }
         const bbox = sectionMap.getView().calculateExtent(sectionMap.getSize());
-        renderSection(bbox, sectionSize).then(rendered => {
+        renderSection(bbox, sectionSize, this.background).then(rendered => {
             // the render takes a moment and the dialog can be gone by then
             if (this.destroyed) {
                 return;

@@ -1,3 +1,13 @@
+# Cached aerial photograph tiles, see orthophoto-proxy.conf. What fills it is only what users looked at.
+proxy_cache_path /var/cache/nginx/orthophotos levels=1:2 keys_zone=orthophotos:16m
+                 max_size=2g inactive=30d use_temp_path=off;
+
+# An answer that is not an image is not a tile: a WMS reports a refused request as a 200 with an XML exception.
+map $upstream_http_content_type $orthophoto_not_image {
+    ~^image/ 0;
+    default  1;
+}
+
 server {
   listen 80;
   listen [::]:80;
@@ -16,5 +26,149 @@ server {
 
   location = /assets/env.js {
     add_header Cache-Control "no-cache";
+  }
+
+  # Aerial photographs of the map section dialog, forwarded to the state services so the browser stays on this
+  # origin: a canvas that has drawn a foreign tile cannot be read back into the plan image. Written out per state
+  # in step with ORTHOPHOTO_SERVICES in src/app/core/map/orthophoto-sources.ts.
+  # Resolved when asked, since a hostname in a bare proxy_pass is looked up once at start and one failing DNS entry
+  # would keep the container from starting. The resolver is written at start by the image's command.
+  include /etc/nginx/orthophoto-resolver.conf;
+  resolver_timeout 5s;
+
+  location = /orthophotos/EU {
+    set $orthophoto_upstream https://sgx.geodatenzentrum.de/wms_sen2europe;
+    set $orthophoto_layers rgb;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fvnd.jpeg-png;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/TH {
+    set $orthophoto_upstream https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP;
+    set $orthophoto_layers th_dop;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fpng;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/ST {
+    set $orthophoto_upstream https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_OpenData/guest;
+    set $orthophoto_layers lsa_lvermgeo_dop20_2;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fpng;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/BW {
+    set $orthophoto_upstream https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C;
+    set $orthophoto_layers IMAGES_DOP_20_RGB;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fpng;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/BY {
+    set $orthophoto_upstream https://geoservices.bayern.de/od/wms/dop/v1/dop20;
+    set $orthophoto_layers by_dop20c;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fvnd.jpeg-png;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/BE {
+    set $orthophoto_upstream https://gdi.berlin.de/services/wms/truedop_2024;
+    set $orthophoto_layers truedop_2024;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fpng;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/BB {
+    set $orthophoto_upstream https://inspire.brandenburg.de/services/oi_dop20_wms;
+    set $orthophoto_layers OI.OrthoimageCoverage;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fpng;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/HB {
+    set $orthophoto_upstream https://geodienste.bremen.de/wms_dop_lb;
+    set $orthophoto_layers dop10_2025_HB%2Cdop10_2025_BHV;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fpng;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/HH {
+    set $orthophoto_upstream https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt;
+    set $orthophoto_layers dop_zeitreihe_unbelaubt;
+    set $orthophoto_extra "&TIME=2026";
+    set $orthophoto_format image%2Fvnd.jpeg-png;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/HE {
+    set $orthophoto_upstream https://www.gds-srv.hessen.de/cgi-bin/lika-services/de-viewer/access/ogc-free-images.ows;
+    set $orthophoto_layers he_dop_rgb;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fvnd.jpeg-png;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/MV {
+    set $orthophoto_upstream https://www.geodaten-mv.de/dienste/adv_dop;
+    set $orthophoto_layers mv_dop;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fpng;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/NI {
+    set $orthophoto_upstream https://opendata.lgln.niedersachsen.de/doorman/noauth/dop_wms;
+    set $orthophoto_layers ni_dop20;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fvnd.jpeg-png;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/NW {
+    set $orthophoto_upstream https://www.wms.nrw.de/geobasis/wms_nw_dop;
+    set $orthophoto_layers nw_dop_rgb;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fpng;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/RP {
+    set $orthophoto_upstream https://geo4.service24.rlp.de/wms/rp_dop20.fcgi;
+    set $orthophoto_layers rp_dop20;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fvnd.jpeg-png;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/SL {
+    set $orthophoto_upstream https://geoportal.saarland.de/freewms/dop2020;
+    set $orthophoto_layers sl_dop2020;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fvnd.jpeg-png;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/SN {
+    set $orthophoto_upstream https://geodienste.sachsen.de/wms_geosn_dop-rgb/guest;
+    set $orthophoto_layers sn_dop_020;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fpng;
+    include /etc/nginx/orthophoto-proxy.conf;
+  }
+
+  location = /orthophotos/SH {
+    set $orthophoto_upstream https://service.gdi-sh.de/WMS_SH_DOP20col_OpenGBD;
+    set $orthophoto_layers sh_dop20_rgb;
+    set $orthophoto_extra "";
+    set $orthophoto_format image%2Fvnd.jpeg-png;
+    include /etc/nginx/orthophoto-proxy.conf;
   }
 }

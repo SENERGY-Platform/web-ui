@@ -16,8 +16,23 @@
 
 import Map from 'ol/Map';
 import View from 'ol/View';
+import ImageTile from 'ol/ImageTile';
+import BaseLayer from 'ol/layer/Base';
+import TileLayer from 'ol/layer/Tile';
 import VectorTileLayer from 'ol/layer/VectorTile';
 import { transformExtent, useGeographic } from 'ol/proj';
+import TileWMS from 'ol/source/TileWMS';
+import { createXYZ } from 'ol/tilegrid';
+import {
+    ORTHOPHOTO_OVERVIEW,
+    ORTHOPHOTO_SERVICES,
+    ORTHOPHOTO_STATES_MINZOOM,
+    ORTHOPHOTO_TILE_SIZE,
+    OrthophotoSource,
+    OrthophotoSourceId,
+    orthophotoPath,
+    statesInSection,
+} from './orthophoto-sources';
 
 /** A section of the map as [west, south, east, north] in degrees */
 export type MapSection = number[];
@@ -44,6 +59,65 @@ export async function basemapLayer(): Promise<VectorTileLayer> {
 /** The credit the licence of basemap.de asks for, with the year the tiles were fetched in */
 export function basemapAttribution(year = new Date().getFullYear()): string {
     return `© ${year} basemap.de / BKG | Datenquellen: © GeoBasis-DE`;
+}
+
+/** What the section is drawn on: the vector map of basemap.de or the aerial photographs of the states */
+export type MapBackground = 'map' | 'aerial';
+
+/**
+ * The proxy accepts a box only as four plain decimal numbers. OpenLayers writes a tile edge that lies on the
+ * prime meridian as a float residue like 1e-9, which is rounded away here.
+ */
+export function roundBox(url: string): string {
+    return url.replace(/([?&]BBOX=)([^&]*)/, (_, key: string, box: string) =>
+        key + decodeURIComponent(box).split(',').map(n => String(Math.round(Number(n) * 1e4) / 1e4)).join(','));
+}
+
+function orthophotoLayer(id: OrthophotoSourceId, source: OrthophotoSource): TileLayer<TileWMS> {
+    return new TileLayer({
+        source: new TileWMS({
+            url: orthophotoPath(id),
+            // the proxy fixes every other parameter, the client's are the same values and are dropped there
+            params: { LAYERS: source.layers, FORMAT: source.format ?? 'image/png', TRANSPARENT: true, ...source.params },
+            tileGrid: createXYZ({ tileSize: ORTHOPHOTO_TILE_SIZE }),
+            hidpi: false,
+            // a canvas that has drawn a tile without cross-origin access cannot be read back into the snapshot
+            crossOrigin: 'anonymous',
+            tileLoadFunction: (tile, src) => ((tile as ImageTile).getImage() as HTMLImageElement).src = roundBox(src),
+        }),
+    });
+}
+
+/**
+ * The aerial photographs: the overview below {@link ORTHOPHOTO_STATES_MINZOOM}, from there the sixteen states, the
+ * bottom of the stack first. A layer with a `maxZoom` is shown below that zoom, one with a `minZoom` from it in.
+ */
+export function orthophotoLayers(): TileLayer<TileWMS>[] {
+    const overview = orthophotoLayer('EU', ORTHOPHOTO_OVERVIEW);
+    overview.setMaxZoom(ORTHOPHOTO_STATES_MINZOOM);
+    const states = ORTHOPHOTO_SERVICES.map(service => {
+        const layer = orthophotoLayer(service.state, service);
+        layer.setMinZoom(ORTHOPHOTO_STATES_MINZOOM);
+        return layer;
+    });
+    return [overview, ...states];
+}
+
+/**
+ * One line with the credits of the states the section touches, and of the overview where the section is drawn
+ * below {@link ORTHOPHOTO_STATES_MINZOOM}. Empty when the section shows nothing of either.
+ */
+export function orthophotoAttribution(section: MapSection, zoom: number, year = new Date().getFullYear()): string {
+    const credits = ORTHOPHOTO_SERVICES.filter(s => statesInSection(section).includes(s.state)).map(s => s.attribution(year));
+    if (zoom < ORTHOPHOTO_STATES_MINZOOM) {
+        credits.push(ORTHOPHOTO_OVERVIEW.attribution(year));
+    }
+    return credits.join(' | ');
+}
+
+/** The credit for what a section shows on the given background, which is what is written into the image */
+export function backgroundAttribution(background: MapBackground, section: MapSection, zoom: number): string {
+    return background === 'aerial' ? orthophotoAttribution(section, zoom) : basemapAttribution();
 }
 
 /** Writes the credit into the bottom right corner of the image, smaller where the image is too narrow for it */
@@ -109,10 +183,10 @@ export function mapSnapshot(map: Map, attribution?: string): Promise<string> {
  * those of the widget's resolution. Resolves with the image and the section it covers, which differs from the
  * requested one by less than a pixel.
  */
-export async function renderSection(section: MapSection, size: number[]): Promise<{ image: string; section: MapSection }> {
+export async function renderSection(section: MapSection, size: number[], background: MapBackground = 'map'): Promise<{ image: string; section: MapSection }> {
     useGeographic();
     // the style has to be applied before the first render, or that render completes with nothing drawn
-    const layer = await basemapLayer();
+    const layers: BaseLayer[] = background === 'aerial' ? orthophotoLayers() : [await basemapLayer()];
     // laid out but out of sight, a map renders only into an element with a size
     const target = document.createElement('div');
     target.style.cssText = `position: fixed; left: -100000px; top: 0; width: ${size[0]}px; height: ${size[1]}px;`;
@@ -122,13 +196,14 @@ export async function renderSection(section: MapSection, size: number[]): Promis
         pixelRatio: 1,
         controls: [],
         interactions: [],
-        layers: [layer],
+        layers,
         view: new View({ enableRotation: false }),
     });
     try {
         map.getView().fit(section, { size });
         const covered = map.getView().calculateExtent(size);
-        return { image: await mapSnapshot(map, basemapAttribution()), section: covered };
+        const attribution = backgroundAttribution(background, covered, map.getView().getZoom() ?? 0);
+        return { image: await mapSnapshot(map, attribution || undefined), section: covered };
     } finally {
         map.setTarget(undefined);
         target.remove();

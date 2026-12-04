@@ -15,7 +15,8 @@
  */
 
 import Map from 'ol/Map';
-import { basemapAttribution, mapSnapshot, moveIntoSection } from './basemap-section';
+import { backgroundAttribution, basemapAttribution, mapSnapshot, moveIntoSection, orthophotoAttribution, orthophotoLayers, roundBox } from './basemap-section';
+import { ORTHOPHOTO_SERVICES, ORTHOPHOTO_STATES_MINZOOM } from './orthophoto-sources';
 
 describe('mapSnapshot', () => {
     /** a map of 40 x 20 CSS pixels whose single layer canvas has twice the resolution, left half red, right half blue */
@@ -130,5 +131,88 @@ describe('moveIntoSection', () => {
 
     it('leaves an element without a position as it is', () => {
         expect(moveIntoSection({ x: null, y: null }, [10, 50, 12, 52], [11, 50, 12, 52])).toEqual({ x: null, y: null });
+    });
+});
+
+describe('orthophotoLayers', () => {
+    it('stacks the overview below the sixteen states, which come in table order', () => {
+        const layers = orthophotoLayers();
+
+        expect(layers.length).toBe(17);
+        const urls = layers.map(layer => layer.getSource()!.getUrls()![0]);
+        expect(urls[0]).toBe('/orthophotos/EU');
+        expect(urls.slice(1)).toEqual(ORTHOPHOTO_SERVICES.map(s => `/orthophotos/${s.state}`));
+        expect(urls[1]).toBe('/orthophotos/TH');
+    });
+
+    it('draws the overview below zoom 12 and the states from zoom 12', () => {
+        const [overview, ...states] = orthophotoLayers();
+
+        expect(overview.getMaxZoom()).toBe(ORTHOPHOTO_STATES_MINZOOM);
+        expect(overview.getMinZoom()).toBe(-Infinity);
+        states.forEach(layer => {
+            expect(layer.getMinZoom()).toBe(ORTHOPHOTO_STATES_MINZOOM);
+            expect(layer.getMaxZoom()).toBe(Infinity);
+        });
+    });
+
+    it('reads tiles back cross-origin, with the layers and format of the service', () => {
+        const layers = orthophotoLayers();
+        const hamburg = layers[1 + ORTHOPHOTO_SERVICES.findIndex(s => s.state === 'HH')].getSource()!;
+
+        expect(hamburg.getParams()).toEqual(jasmine.objectContaining({
+            LAYERS: 'dop_zeitreihe_unbelaubt', FORMAT: 'image/vnd.jpeg-png', TRANSPARENT: true, TIME: '2026',
+        }));
+        layers.forEach(layer => expect(layer.getSource()!.getTileGrid()!.getTileSize(0)).toBe(512));
+        layers.forEach(layer => expect((layer.getSource() as unknown as { crossOrigin: string }).crossOrigin).toBe('anonymous'));
+    });
+});
+
+describe('roundBox', () => {
+    it('writes the box as plain decimals the proxy accepts, whatever OpenLayers wrote', () => {
+        expect(roundBox('/orthophotos/EU?SERVICE=WMS&BBOX=1.1641532182693481e-10%2C5009377.085697311%2C1e-7%2C-5')).toBe(
+            '/orthophotos/EU?SERVICE=WMS&BBOX=0,5009377.0857,0,-5');
+    });
+
+    it('leaves a url without a box alone', () => {
+        expect(roundBox('/orthophotos/EU?SERVICE=WMS')).toBe('/orthophotos/EU?SERVICE=WMS');
+    });
+});
+
+describe('orthophotoAttribution', () => {
+    it('names only the states of the section, in one line', () => {
+        const text = orthophotoAttribution([12.36, 51.33, 12.38, 51.35], 15, 2026);
+
+        expect(text).toBe('© GeoSN, dl-de/by-2-0');
+    });
+
+    it('joins the credits of a section across a border with the year of the fetch', () => {
+        const text = orthophotoAttribution([9.9, 51.2, 10.1, 51.5], 15, 2031);
+
+        expect(text).toContain('© GDI-Th, CC BY 4.0');
+        expect(text).toContain('Hessische Verwaltung');
+        expect(text).toContain(' | ');
+        expect(text).not.toContain('\n');
+        expect(text).not.toContain('Bayerische');
+        expect(text).toContain('LGLN (2031)');
+    });
+
+    it('adds the credit of the overview below zoom 12 and not from it', () => {
+        expect(orthophotoAttribution([12.36, 51.33, 12.38, 51.35], 11, 2026)).toBe(
+            '© GeoSN, dl-de/by-2-0 | © Europäische Union, enthält veränderte Copernicus Sentinel-Daten 2026');
+        expect(orthophotoAttribution([12.36, 51.33, 12.38, 51.35], 12, 2026)).not.toContain('Copernicus');
+    });
+
+    it('has no credit for a section that shows nothing of either', () => {
+        expect(orthophotoAttribution([2.3, 48.8, 2.4, 48.9], 15, 2026)).toBe('');
+    });
+});
+
+describe('backgroundAttribution', () => {
+    it('follows the background', () => {
+        const section = [12.36, 51.33, 12.38, 51.35];
+
+        expect(backgroundAttribution('map', section, 15)).toBe(basemapAttribution());
+        expect(backgroundAttribution('aerial', section, 15)).toBe('© GeoSN, dl-de/by-2-0');
     });
 });

@@ -18,6 +18,7 @@ import { ComponentFixture, fakeAsync, TestBed, tick } from '@angular/core/testin
 import { MatDialog, MatDialogRef } from '@angular/material/dialog';
 import { createSpyFromClass, Spy } from 'jasmine-auto-spies';
 import { Map as OlMap, View } from 'ol';
+import TileLayer from 'ol/layer/Tile';
 import { useGeographic } from 'ol/proj';
 import { of } from 'rxjs';
 import { DialogsService } from 'src/app/core/services/dialogs.service';
@@ -253,6 +254,61 @@ describe('ReportMapDialogComponent', () => {
             expect(component.selectingSection).toBeTrue();
             expect(component.dirty).toBe(before);
             expect(locations.updateLocation).not.toHaveBeenCalled();
+        });
+    });
+    describe('background', () => {
+        // a map without the basemap, which would be fetched from basemap.de, looking at Leipzig
+        const openAt = (zoom: number) => {
+            useGeographic();
+            const map = new OlMap({ view: new View({ center: [12.37, 51.34], zoom }), controls: [] });
+            map.setSize([800, 400]);
+            component.sectionMap = map;
+            component.selectingSection = true;
+            fixture.detectChanges();
+            return map;
+        };
+        const hint = () => (fixture.nativeElement as HTMLElement).querySelector('p.attribution')?.textContent;
+
+        it('swaps the layers of the map and keeps its view', () => {
+            const map = openAt(14);
+            const stub = new TileLayer();
+            map.addLayer(stub);
+            (component as unknown as { backgroundLayers: unknown[] }).backgroundLayers = [stub];
+            const center = map.getView().getCenter();
+
+            component.setBackground('aerial');
+
+            expect(map.getLayers().getLength()).toBe(17);
+            expect(map.getLayers().getArray()).not.toContain(stub);
+            expect(map.getView().getCenter()).toEqual(center);
+            expect(map.getView().getZoom()).toBe(14);
+        });
+
+        it('shows the credit of the chosen background', () => {
+            openAt(14);
+            fixture.detectChanges();
+            expect(hint()).toContain('basemap.de');
+
+            component.setBackground('aerial');
+            fixture.detectChanges();
+
+            expect(hint()).toBe('© GeoSN, dl-de/by-2-0');
+        });
+
+        it('adds the credit of the overview when the section is zoomed out', () => {
+            openAt(8);
+
+            component.setBackground('aerial');
+
+            expect(component.attribution).toContain('Copernicus');
+        });
+
+        it('offers the two backgrounds while a section is selected', () => {
+            openAt(14);
+            fixture.detectChanges();
+
+            const buttons = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('mat-button-toggle')).map(b => b.textContent?.trim());
+            expect(buttons).toEqual(['Map', 'Aerial']);
         });
     });
 });

@@ -26,6 +26,8 @@ COPY --from=builder /tmp/workspace/dist/senergy-web-ui/browser/ /usr/share/nginx
 COPY --from=builder /tmp/workspace/dist/senergy-web-ui/3rdpartylicenses.txt /usr/share/nginx/html/
 RUN chmod -R a+r /usr/share/nginx/html
 COPY build/conf /etc/nginx/conf.d/default.conf
-CMD ["/bin/sh",  "-c",  "/build-env.sh /usr/share/nginx/html/ /usr/share/nginx/html/ && exec nginx -g 'daemon off;'"]
+COPY build/orthophoto-proxy.conf /etc/nginx/orthophoto-proxy.conf
+# the orthophoto proxy resolves the service hostnames at request time, with the resolver of the container
+CMD ["/bin/sh",  "-c",  "/build-env.sh /usr/share/nginx/html/ /usr/share/nginx/html/ && awk 'BEGIN { printf \"resolver\" } /^nameserver/ { printf \" %s\", index($2, \":\") ? \"[\" $2 \"]\" : $2 } END { print \" valid=300s ipv6=off;\" }' /etc/resolv.conf > /etc/nginx/orthophoto-resolver.conf && exec nginx -g 'daemon off;'"]
 
 EXPOSE 80
