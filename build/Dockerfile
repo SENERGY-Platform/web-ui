@@ -1,5 +1,11 @@
+# The official images, taken from Amazon's public mirror rather than from Docker Hub: an unauthenticated pull
+# there is rate limited per address, and the shared runners of the build hit that limit, which fails the whole
+# release although nothing is wrong with it.
+ARG NODE=public.ecr.aws/docker/library/node:26-alpine
+ARG NGINX=public.ecr.aws/docker/library/nginx:alpine
+
 ## STAGE 1: Build Angular application ##
-FROM node:26-alpine AS builder
+FROM ${NODE} AS builder
 WORKDIR /tmp/workspace
 
 # install dependencies
@@ -14,7 +20,7 @@ RUN sed 's/production: false/production: true/' src/environments/environment.ts 
 RUN npm run ng build
 
 ## STAGE 2: Run nginx to serve application ##
-FROM nginx:alpine
+FROM ${NGINX}
 RUN apk add envsubst
 ARG COMMIT="no commit provided"
 ENV COMMIT=${COMMIT}
