@@ -63,6 +63,10 @@ describe('mapSnapshot', () => {
         expect(right[0]).toBeLessThan(50);
     });
 
+    it('hands out a jpeg, which a pdf renderer embeds without recompressing it', async () => {
+        expect(await mapSnapshot(fakeMap())).toMatch(/^data:image\/jpeg;base64,/);
+    });
+
     it('writes the attribution into the bottom right corner', async () => {
         const img = new Image();
         img.src = await mapSnapshot(fakeMap(), basemapAttribution(2026));

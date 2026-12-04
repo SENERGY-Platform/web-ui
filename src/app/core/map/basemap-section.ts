@@ -194,7 +194,9 @@ export function mapSnapshot(map: Map, attribution?: string): Promise<string> {
                 if (attribution !== undefined) {
                     drawAttribution(canvas, ctx, attribution);
                 }
-                resolve(canvas.toDataURL('image/webp', 0.9));
+                // JPEG rather than WebP of the same size: a PDF renderer embeds a JPEG unchanged and
+                // has to decode and recompress anything else, which turned three 60 KB plans into 1.5 MB.
+                resolve(canvas.toDataURL('image/jpeg', 0.9));
             } catch (e) {
                 reject(e);
             }
