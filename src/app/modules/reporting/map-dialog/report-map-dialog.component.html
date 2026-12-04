@@ -63,6 +63,17 @@
     }
 
     @if (selectingSection) {
+      @if (maySearchSection) {
+        <mat-form-field class="full-width">
+          <mat-label>Search address</mat-label>
+          <input matInput [formControl]="sectionSearch" [matAutocomplete]="sectionSearchHits">
+          <mat-autocomplete #sectionSearchHits="matAutocomplete" [displayWith]="hitLabel" (optionSelected)="showHit($event.option.value)">
+            @for (hit of sectionHits; track hit) {
+              <mat-option [value]="hit">{{hit.label}}</mat-option>
+            }
+          </mat-autocomplete>
+        </mat-form-field>
+      }
       <div class="map-section" [style.--aspect-ratio]="aspectRatio">
         <app-map [map]="sectionMap"></app-map>
         <div class="map-controls">

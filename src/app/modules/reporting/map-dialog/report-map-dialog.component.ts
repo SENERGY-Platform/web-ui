@@ -14,11 +14,14 @@
  * limitations under the License.
  */
 
-import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
+import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, DestroyRef, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormControl, FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { MatButton, MatIconButton } from '@angular/material/button';
 import { MatDialog, MatDialogActions, MatDialogContent, MatDialogRef } from '@angular/material/dialog';
+import { MatAutocomplete, MatAutocompleteTrigger } from '@angular/material/autocomplete';
 import { MatFormField, MatLabel } from '@angular/material/form-field';
+import { MatInput } from '@angular/material/input';
 import { MatIcon } from '@angular/material/icon';
 import { MatOption } from '@angular/material/core';
 import { MatSelect } from '@angular/material/select';
@@ -26,13 +29,14 @@ import { MatTooltip } from '@angular/material/tooltip';
 import { ImageCroppedEvent, ImageCropperComponent } from 'ngx-image-cropper';
 import { Map as OlMap, View } from 'ol';
 import { useGeographic } from 'ol/proj';
-import { forkJoin, Observable, of, switchMap } from 'rxjs';
+import { debounceTime, distinctUntilChanged, forkJoin, map, Observable, of, switchMap } from 'rxjs';
 import { DialogHeaderComponent } from 'src/app/core/components/dialog-header/dialog-header.component';
 import { basemapAttribution, basemapLayer, renderSection } from 'src/app/core/map/basemap-section';
 import {
     fitImage, ImageLayout, MAP_POSITION_KEY, MAP_POSITION_ORIGIN, MapPosition, ownAttributesWithMapPosition, readMapPosition, toCanvasPoint, toRelativePosition
 } from 'src/app/core/map/map-position';
 import { MapComponent } from '../../devices/map/map.component';
+import { PhotonHit, photonMinQueryLength, PhotonService } from 'src/app/core/services/photon.service';
 import { DialogsService } from 'src/app/core/services/dialogs.service';
 import { ErrorHandlerService } from 'src/app/core/services/error-handler.service';
 import { Attribute, DeviceInstanceModel } from '../../devices/device-instances/shared/device-instances.model';
@@ -56,7 +60,7 @@ const markerRadius = 10;
     styleUrl: './report-map-dialog.component.css',
     changeDetection: ChangeDetectionStrategy.Eager,
     imports: [DialogHeaderComponent, MatDialogContent, MatDialogActions, MatFormField, MatLabel, MatSelect, MatOption, FormsModule, ReactiveFormsModule,
-        MatButton, MatIconButton, MatIcon, MatTooltip, ImageCropperComponent, MapComponent],
+        MatButton, MatIconButton, MatIcon, MatTooltip, ImageCropperComponent, MapComponent, MatInput, MatAutocomplete, MatAutocompleteTrigger],
 })
 export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestroy {
     private dialogRef = inject<MatDialogRef<ReportMapDialogComponent>>(MatDialogRef);
@@ -66,6 +70,8 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
     private dialogsService = inject(DialogsService);
     private errorHandlerService = inject(ErrorHandlerService);
     private cd = inject(ChangeDetectorRef);
+    private photonService = inject(PhotonService);
+    private destroyRef = inject(DestroyRef);
 
     readonly aspectRatio = sectionSize[0] / sectionSize[1];
     readonly maxImageKilobytes = maxImageBytes / 1024;
@@ -87,6 +93,9 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
     croppedImage?: string;
     selectingSection = false;
     sectionMap: OlMap | undefined;
+    maySearchSection = this.photonService.userMaySearch();
+    sectionSearch = new FormControl<string | PhotonHit>('');
+    sectionHits: PhotonHit[] = [];
 
     @ViewChild('canvas') canvas: ElementRef<HTMLCanvasElement> | undefined;
 
@@ -127,6 +136,17 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
                 this.cd.markForCheck();
             });
         this.locationControl.valueChanges.subscribe(id => id !== null && this.locationChosen(id));
+        this.sectionSearch.valueChanges.pipe(
+            debounceTime(300),
+            // a selected hit is the value as well, it is not searched for again
+            map(v => typeof v === 'string' ? v.trim() : ''),
+            distinctUntilChanged(),
+            switchMap(q => q.length < photonMinQueryLength ? of([]) : this.photonService.search(q)),
+            takeUntilDestroyed(this.destroyRef),
+        ).subscribe(hits => {
+            this.sectionHits = hits;
+            this.cd.markForCheck();
+        });
     }
 
     /** Asks before a switch throws the placements away, because until they are saved the dialog holds the only copy */
@@ -466,6 +486,21 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
                 this.errorHandlerService.showErrorInSnackBar('Could not load the map section');
             }
         });
+    }
+
+    hitLabel(hit: PhotonHit | string | null): string {
+        return typeof hit === 'string' ? hit : hit?.label || '';
+    }
+
+    /** Moves the map to a found place, an area as a whole, an address close enough to tell the buildings apart */
+    showHit(hit: PhotonHit) {
+        if (hit.extent !== undefined) {
+            this.sectionMap?.getView().fit(hit.extent, { maxZoom: 18 });
+        } else {
+            const view = this.sectionMap?.getView();
+            view?.setCenter([hit.lon, hit.lat]);
+            view?.setZoom(18);
+        }
     }
 
     zoomSection(delta: number) {
