@@ -15,7 +15,7 @@
  */
 
 import Map from 'ol/Map';
-import { backgroundAttribution, basemapAttribution, mapSnapshot, moveIntoSection, orthophotoAttribution, orthophotoLayers, roundBox } from './basemap-section';
+import { backgroundAttribution, basemapAttribution, frameOf, mapSnapshot, moveIntoSection, orthophotoAttribution, orthophotoLayers, roundBox } from './basemap-section';
 import { ORTHOPHOTO_SERVICES, ORTHOPHOTO_STATES_MINZOOM } from './orthophoto-sources';
 
 describe('mapSnapshot', () => {
@@ -176,6 +176,22 @@ describe('roundBox', () => {
 
     it('leaves a url without a box alone', () => {
         expect(roundBox('/orthophotos/EU?SERVICE=WMS')).toBe('/orthophotos/EU?SERVICE=WMS');
+    });
+});
+
+describe('frameOf', () => {
+    const view = (rotation: number) => ({ getCenter: () => [12.37, 51.34], getResolution: () => 0.002, getRotation: () => rotation });
+
+    it('scales the resolution so the image covers the ground the picker showed', () => {
+        // the picker is 800 wide, the image 640: a pixel of the image covers a quarter more ground
+        expect(frameOf(view(0), [800, 400], [640, 480]).resolution).toBeCloseTo(0.0025, 10);
+    });
+
+    it('carries the centre and the turn over unchanged', () => {
+        const frame = frameOf(view(0.5), [800, 400], [640, 480]);
+
+        expect(frame.center).toEqual([12.37, 51.34]);
+        expect(frame.rotation).toBe(0.5);
     });
 });
 

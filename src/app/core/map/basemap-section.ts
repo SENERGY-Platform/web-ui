@@ -37,6 +37,31 @@ import {
 /** A section of the map as [west, south, east, north] in degrees */
 export type MapSection = number[];
 
+/**
+ * The part of the map an image is drawn from. A turned view is not a box, so it is given as its centre, the ground
+ * one pixel covers at the image's own size, and how far it is turned.
+ */
+export interface MapFrame {
+    /** [lon, lat] in degrees */
+    center: number[];
+    /** degrees per pixel of the rendered image */
+    resolution: number;
+    /** radians, clockwise, as OpenLayers counts a view rotation */
+    rotation: number;
+}
+
+/**
+ * The frame that shows the same ground as a view of `size` pixels, rendered at `renderSize` instead. Only the
+ * resolution changes with the size; the picker and the image share their aspect ratio.
+ */
+export function frameOf(view: { getCenter(): number[] | undefined; getResolution(): number | undefined; getRotation(): number }, size: number[], renderSize: number[]): MapFrame {
+    return {
+        center: view.getCenter() ?? [0, 0],
+        resolution: (view.getResolution() ?? 0) * size[0] / renderSize[0],
+        rotation: view.getRotation(),
+    };
+}
+
 /** The vector style of basemap.de the dashboard draws its map with */
 const basemapStyleUrl = 'https://sgx.geodatenzentrum.de/gdz_basemapde_vektor/styles/bm_web_col.json';
 
@@ -181,9 +206,25 @@ export function mapSnapshot(map: Map, attribution?: string): Promise<string> {
 /**
  * Draws a section at the size the widget shows it, independent of the map it was chosen on, so the tiles are
  * those of the widget's resolution. Resolves with the image and the section it covers, which differs from the
- * requested one by less than a pixel.
+ * requested one by less than a pixel. Always upright; a caller that turns its view uses {@link renderFrame}.
  */
-export async function renderSection(section: MapSection, size: number[], background: MapBackground = 'map'): Promise<{ image: string; section: MapSection }> {
+export function renderSection(section: MapSection, size: number[], background: MapBackground = 'map'): Promise<{ image: string; section: MapSection }> {
+    return render(view => view.fit(section, { size }), size, background);
+}
+
+/**
+ * Draws a turned view, which a box cannot describe. The image keeps the turn: it is stored as a picture, so what
+ * is up in it is decided here and cannot be changed afterwards without choosing the section again.
+ */
+export function renderFrame(frame: MapFrame, size: number[], background: MapBackground = 'map'): Promise<{ image: string; section: MapSection }> {
+    return render(view => {
+        view.setCenter(frame.center);
+        view.setResolution(frame.resolution);
+        view.setRotation(frame.rotation);
+    }, size, background);
+}
+
+async function render(place: (view: View) => void, size: number[], background: MapBackground): Promise<{ image: string; section: MapSection }> {
     useGeographic();
     // the style has to be applied before the first render, or that render completes with nothing drawn
     const layers: BaseLayer[] = background === 'aerial' ? orthophotoLayers() : [await basemapLayer()];
@@ -197,10 +238,11 @@ export async function renderSection(section: MapSection, size: number[], backgro
         controls: [],
         interactions: [],
         layers,
-        view: new View({ enableRotation: false }),
+        view: new View({}),
     });
     try {
-        map.getView().fit(section, { size });
+        place(map.getView());
+        // for a turned view this is the axis-aligned box around it, so it covers the picture and a little beyond
         const covered = map.getView().calculateExtent(size);
         const attribution = backgroundAttribution(background, covered, map.getView().getZoom() ?? 0);
         return { image: await mapSnapshot(map, attribution || undefined), section: covered };

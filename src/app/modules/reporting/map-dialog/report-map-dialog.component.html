@@ -83,6 +83,11 @@
         <div class="map-controls">
           <button mat-icon-button type="button" (click)="zoomSection(1)" matTooltip="Zoom in" matTooltipPosition="left"><mat-icon>add</mat-icon></button>
           <button mat-icon-button type="button" (click)="zoomSection(-1)" matTooltip="Zoom out" matTooltipPosition="left"><mat-icon>remove</mat-icon></button>
+          <button mat-icon-button type="button" (click)="rotateSection(-15)" matTooltip="Turn left" matTooltipPosition="left"><mat-icon>rotate_left</mat-icon></button>
+          <button mat-icon-button type="button" (click)="rotateSection(15)" matTooltip="Turn right" matTooltipPosition="left"><mat-icon>rotate_right</mat-icon></button>
+          @if (sectionRotated) {
+            <button mat-icon-button type="button" (click)="rotateSection(0)" matTooltip="Back to north" matTooltipPosition="left"><mat-icon>explore</mat-icon></button>
+          }
         </div>
       </div>
       <p class="hint attribution">{{attribution}}</p>

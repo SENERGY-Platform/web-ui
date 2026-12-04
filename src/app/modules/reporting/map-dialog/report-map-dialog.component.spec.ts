@@ -310,5 +310,40 @@ describe('ReportMapDialogComponent', () => {
             const buttons = Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('mat-button-toggle')).map(b => b.textContent?.trim());
             expect(buttons).toEqual(['Map', 'Aerial']);
         });
+
+        it('turns the view in steps and keeps where it looks', () => {
+            const map = openAt(14);
+            const center = map.getView().getCenter();
+
+            component.rotateSection(15);
+            component.rotateSection(15);
+
+            expect(map.getView().getRotation()).toBeCloseTo(30 * Math.PI / 180, 6);
+            expect(map.getView().getCenter()).toEqual(center);
+            expect(map.getView().getZoom()).toBe(14);
+        });
+
+        it('turns back to north in one step', () => {
+            const map = openAt(14);
+            component.rotateSection(-15);
+
+            component.rotateSection(0);
+
+            expect(map.getView().getRotation()).toBe(0);
+        });
+
+        it('offers the way back to north only while the view is turned', () => {
+            openAt(14);
+            fixture.detectChanges();
+            const north = () => (fixture.nativeElement as HTMLElement).querySelector('button[mattooltip="Back to north"]');
+            expect(component.sectionRotated).toBeFalse();
+            expect(north()).toBeNull();
+
+            component.rotateSection(15);
+            fixture.detectChanges();
+
+            expect(component.sectionRotated).toBeTrue();
+            expect(north()).not.toBeNull();
+        });
     });
 });

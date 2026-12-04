@@ -33,7 +33,7 @@ import BaseLayer from 'ol/layer/Base';
 import { useGeographic } from 'ol/proj';
 import { debounceTime, distinctUntilChanged, forkJoin, map, Observable, of, switchMap } from 'rxjs';
 import { DialogHeaderComponent } from 'src/app/core/components/dialog-header/dialog-header.component';
-import { basemapAttribution, basemapLayer, MapBackground, backgroundAttribution, orthophotoLayers, renderSection } from 'src/app/core/map/basemap-section';
+import { basemapAttribution, basemapLayer, MapBackground, backgroundAttribution, frameOf, orthophotoLayers, renderFrame } from 'src/app/core/map/basemap-section';
 import {
     fitImage, ImageLayout, MAP_POSITION_KEY, MAP_POSITION_ORIGIN, MapPosition, ownAttributesWithMapPosition, readMapPosition, toCanvasPoint, toRelativePosition
 } from 'src/app/core/map/map-position';
@@ -457,7 +457,7 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
             // the coordinates are lon/lat
             useGeographic();
             this.sectionMap = new OlMap({
-                view: new View({ center: [12.380809087977605, 51.3386072545588], zoom: 5, minZoom: 3, maxZoom: 21, enableRotation: false }),
+                view: new View({ center: [12.380809087977605, 51.3386072545588], zoom: 5, minZoom: 3, maxZoom: 21 }),
                 controls: [],
             });
             const sectionMap = this.sectionMap;
@@ -515,8 +515,8 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
             setTimeout(() => this.redraw(), 30);
             return;
         }
-        const bbox = sectionMap.getView().calculateExtent(sectionMap.getSize());
-        renderSection(bbox, sectionSize, this.background).then(rendered => {
+        const frame = frameOf(sectionMap.getView(), sectionMap.getSize() ?? sectionSize, sectionSize);
+        renderFrame(frame, sectionSize, this.background).then(rendered => {
             // the render takes a moment and the dialog can be gone by then
             if (this.destroyed) {
                 return;
@@ -552,6 +552,20 @@ export class ReportMapDialogComponent implements OnInit, AfterViewInit, OnDestro
         if (view !== undefined && zoom !== undefined) {
             view.setZoom(zoom + delta);
         }
+    }
+
+    /** Turns the frame over the ground, so a site that does not run north to south still fills the image */
+    rotateSection(degrees: number) {
+        const view = this.sectionMap?.getView();
+        if (view !== undefined) {
+            view.setRotation(degrees === 0 ? 0 : view.getRotation() + degrees * Math.PI / 180);
+            this.cd.markForCheck();
+        }
+    }
+
+    /** Whether the view is turned, which is what the control to put it back upright is offered for */
+    get sectionRotated(): boolean {
+        return (this.sectionMap?.getView().getRotation() ?? 0) !== 0;
     }
 
     removeImage() {
