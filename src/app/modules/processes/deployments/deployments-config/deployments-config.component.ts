@@ -673,7 +673,23 @@ export class ProcessDeploymentsConfigComponent implements OnInit {
         options: V2DeploymentsPreparedSelectionOptionModelWithGroup[],
         indexOf: (option: V2DeploymentsPreparedSelectionOptionModel) => number,
     ): SelectionItem[] {
-        return options.map((option) => ({ value: indexOf(option), label: this.getViewValue(option), group: option.group || '' }));
+        const items = options.map((option) => ({ value: indexOf(option), label: this.getViewValue(option), group: option.group || '' }));
+        // entries with the same name under the same heading, such as several device groups of the same name, are
+        // told apart by their id; a device and its generated group share a name too, but not a heading
+        const count = new Map<string, number>();
+        items.forEach((item) => count.set(item.group + '\n' + item.label, (count.get(item.group + '\n' + item.label) || 0) + 1));
+        items.forEach((item, i) => {
+            if ((count.get(item.group + '\n' + item.label) || 0) > 1) {
+                item.label = item.label + ' (' + ProcessDeploymentsConfigComponent.shortIdOf(options[i]) + ')';
+            }
+        });
+        return items;
+    }
+
+    /** the id of an option without the urn prefix, which every entry under the same heading shares */
+    private static shortIdOf(option: V2DeploymentsPreparedSelectionOptionModel): string {
+        const id = option.device?.id ?? option.device_group?.id ?? option.import?.id ?? option.connection?.id ?? option.analytics?.operator_id ?? '';
+        return id.substring(id.lastIndexOf(':') + 1);
     }
 
     private initOptionGroups(deployment: V2DeploymentsPreparedModel | null) {

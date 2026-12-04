@@ -1926,6 +1926,25 @@ describe('ProcessDeploymentsConfigComponent', () => {
             expect(headings).toEqual(['Devices', 'Device-Groups']);
         });
 
+        it('tells entries of the same name under one heading apart by their id, and leaves the others alone', () => {
+            const withNamesakes = JSON.parse(JSON.stringify(deployment)) as V2DeploymentsPreparedModel;
+            withNamesakes.elements[0].task?.selection.selection_options.push(
+                { device: null, services: [], device_group: { id: 'urn:infai:ses:device-group:1111', name: 'Leistung' }, import: null, importType: null, path_options: null },
+                { device: null, services: [], device_group: { id: 'urn:infai:ses:device-group:2222', name: 'Leistung' }, import: null, importType: null, path_options: null },
+            );
+            deploymentsServiceSpy.getPreparedDeployments.and.returnValue(of(withNamesakes));
+            initSpies();
+
+            const groups = (component.selectionItems.get(0) || []).filter((item) => item.group === 'Device-Groups');
+            expect(groups).toEqual([
+                { value: 0, label: 'Aaa', group: 'Device-Groups' },
+                { value: 3, label: 'Plug', group: 'Device-Groups' },
+                { value: 4, label: 'Leistung (1111)', group: 'Device-Groups' },
+                { value: 5, label: 'Leistung (2222)', group: 'Device-Groups' },
+            ]);
+            expect((component.selectionItems.get(0) || []).find((item) => item.value === 2)?.label).toBe('Plug');
+        });
+
         it('selects the device with its service and path, and the device group by its id', () => {
             deploymentsServiceSpy.getPreparedDeployments.and.returnValue(of(JSON.parse(JSON.stringify(deployment))));
             initSpies();
