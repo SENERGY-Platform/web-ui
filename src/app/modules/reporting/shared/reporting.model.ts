@@ -31,7 +31,7 @@ export interface TemplateModel {
     name: string;
     type: string;
     data: TemplateDataModel | undefined;
-    /** True for a template in the user's own folder, the only ones the service lets them delete. */
+    /** True for a template written through the service, as opposed to one delivered with the instance. */
     own?: boolean;
     /** The caller may delete the template and change who it is shared with. */
     mayAdministrate?: boolean;
