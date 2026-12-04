@@ -63,6 +63,16 @@ interface V2DeploymentsPreparedSelectionOptionModelWithGroup extends V2Deploymen
     group?: string;
 }
 
+/** an entry of a selection dropdown: the index of its option in selection_options, under the heading of its kind */
+interface SelectionItem {
+    value: number;
+    label: string;
+    group: string;
+}
+
+/** the headings of a selection dropdown, in the order they are shown */
+const optionGroupOrder = ['Devices', 'Device-Groups', 'Imports', 'Analytics', 'Device connection'];
+
 @Component({
     selector: 'senergy-process-deployments-config',
     templateUrl: './deployments-config.component.html',
@@ -110,6 +120,8 @@ export class ProcessDeploymentsConfigComponent implements OnInit {
     };
     ready = false;
     optionGroups: Map<number, V2DeploymentsPreparedSelectionOptionModelWithGroup[]> = new Map();
+    // the entries of the selection dropdowns; built from optionGroups, because the dropdown reads groupBy only from items
+    selectionItems: Map<number, SelectionItem[]> = new Map();
     /** the hub to deploy to; undefined is the platform */
     private networkId: string | undefined;
     /** the devices offered as connection events, per hub; '' is the platform */
@@ -625,33 +637,43 @@ export class ProcessDeploymentsConfigComponent implements OnInit {
     private static getOptionGroups(
         selectionOptions: V2DeploymentsPreparedSelectionOptionModel[],
     ): V2DeploymentsPreparedSelectionOptionModelWithGroup[] {
-        const result: V2DeploymentsPreparedSelectionOptionModel[] = [];
+        // one list per heading, so that the kinds stay apart whatever order the options come in: the
+        // automation-engine sorts all of them by name, which puts the device group generated for a device
+        // right below the device of the same name (SNRGY-5200)
+        const byGroup = new Map<string, V2DeploymentsPreparedSelectionOptionModelWithGroup[]>(optionGroupOrder.map((group) => [group, []]));
         if (!selectionOptions) {
             selectionOptions = [];
         }
         for (const option of selectionOptions) {
             if (option.device) {
                 (option as V2DeploymentsPreparedSelectionOptionModelWithGroup).group = 'Devices';
-                result.push(option);
+                byGroup.get('Devices')?.push(option);
             }
             if (option.device_group) {
                 (option as V2DeploymentsPreparedSelectionOptionModelWithGroup).group = 'Device-Groups';
-                result.push(option);
+                byGroup.get('Device-Groups')?.push(option);
             }
             if (option.import) {
                 (option as V2DeploymentsPreparedSelectionOptionModelWithGroup).group = 'Imports';
-                result.push(option);
+                byGroup.get('Imports')?.push(option);
             }
             if (option.analytics) {
                 (option as V2DeploymentsPreparedSelectionOptionModelWithGroup).group = 'Analytics';
-                result.push(option);
+                byGroup.get('Analytics')?.push(option);
             }
             if (option.connection) {
                 (option as V2DeploymentsPreparedSelectionOptionModelWithGroup).group = 'Device connection';
-                result.push(option);
+                byGroup.get('Device connection')?.push(option);
             }
         }
-        return result;
+        return optionGroupOrder.flatMap((group) => byGroup.get(group) || []);
+    }
+
+    private selectionItemsOf(
+        options: V2DeploymentsPreparedSelectionOptionModelWithGroup[],
+        indexOf: (option: V2DeploymentsPreparedSelectionOptionModel) => number,
+    ): SelectionItem[] {
+        return options.map((option) => ({ value: indexOf(option), label: this.getViewValue(option), group: option.group || '' }));
     }
 
     private initOptionGroups(deployment: V2DeploymentsPreparedModel | null) {
@@ -659,12 +681,15 @@ export class ProcessDeploymentsConfigComponent implements OnInit {
             deployment.elements?.forEach((element, index) => {
                 if (element.task) {
                     this.optionGroups.set(index, ProcessDeploymentsConfigComponent.getOptionGroups(element.task.selection.selection_options));
+                    this.selectionItems.set(index, this.selectionItemsOf(this.optionGroups.get(index) || [], this.getTaskIndex(element)));
                 }
                 if (element.message_event) {
                     this.optionGroups.set(index, ProcessDeploymentsConfigComponent.getOptionGroups(element.message_event.selection.selection_options));
+                    this.selectionItems.set(index, this.selectionItemsOf(this.optionGroups.get(index) || [], this.getMsgEventIndex(element)));
                 }
                 if (element.conditional_event) {
                     this.optionGroups.set(index, ProcessDeploymentsConfigComponent.getOptionGroups(element.conditional_event.selection.selection_options));
+                    this.selectionItems.set(index, this.selectionItemsOf(this.optionGroups.get(index) || [], this.getConditionalEventIndex(element)));
                 }
             });
         }

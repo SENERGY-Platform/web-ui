@@ -94,12 +94,9 @@
                           <mat-form-field appearance="outline" class="full-width" color="accent">
                             <mat-label>{{element.name}}</mat-label>
                             <mtx-select required formControlName="selection_options_index"
-                              (change)="changeConditionalEventSelectionOption(elementIndex, $event)"
+                              (change)="changeConditionalEventSelectionOption(elementIndex, $event.value)"
+                              [items]="selectionItems.get(elementIndex) || []" bindValue="value" bindLabel="label"
                               groupBy="group" appendTo=".ng-select-anchor">
-                              @for (option of optionGroups.get(elementIndex); track option) {
-                                <mtx-option
-                                [value]="getConditionalEventIndex(element)(option)">{{getViewValue(option)}}</mtx-option>
-                              }
                             </mtx-select>
                             <mat-error senergyError label="{{element.name}}"></mat-error>
                           </mat-form-field>
@@ -145,12 +142,9 @@
                               <mat-form-field appearance="outline" class="full-width" color="accent">
                                 <mat-label>{{element.name}}</mat-label>
                                 <mtx-select required formControlName="selection_options_index"
-                                  (change)="changeTaskSelectionOption(elementIndex, $event)"
-                                  appendTo=".ng-select-anchor">
-                                  @for (option of optionGroups.get(elementIndex) || []; track option) {
-                                    <mtx-option
-                                    [value]="getTaskIndex(element)(option)">{{getViewValue(option)}}</mtx-option>
-                                  }
+                                  (change)="changeTaskSelectionOption(elementIndex, $event.value)"
+                                  [items]="selectionItems.get(elementIndex) || []" bindValue="value" bindLabel="label"
+                                  groupBy="group" appendTo=".ng-select-anchor">
                                 </mtx-select>
                                 <mat-error senergyError label="{{element.name}}"></mat-error>
                               </mat-form-field>
@@ -240,11 +234,8 @@
                                 <mtx-select placeholder="{{element.name}}" required
                                   formControlName="selection_options_index"
                                   (change)="changeEventSelectionOption(elementIndex, $event.value)"
+                                  [items]="selectionItems.get(elementIndex) || []" bindValue="value" bindLabel="label"
                                   groupBy="group" appendTo=".ng-select-anchor">
-                                  @for (option of optionGroups.get(elementIndex); track option) {
-                                    <mtx-option
-                                    [value]="getMsgEventIndex(element)(option)">{{getViewValue(option)}}</mtx-option>
-                                  }
                                 </mtx-select>
                                 <mat-error senergyError label="{{element.name}}"></mat-error>
                               </mat-form-field>

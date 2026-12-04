@@ -35,6 +35,7 @@ import { ProcessesModule } from '../../processes.module';
 import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
+import { By } from '@angular/platform-browser';
 import { FormGroup } from '@angular/forms';
 import { DeploymentsConfigInitializerService } from './shared/deployments-config-initializer.service';
 import { DeploymentsSelectionPathOptionModel, GenericEventSourceModel, V2DeploymentsPreparedFilterCriteriaModel } from '../shared/deployments-prepared-v2.model';
@@ -1866,6 +1867,86 @@ describe('ProcessDeploymentsConfigComponent', () => {
             expect(selectionGroup?.get('selected_device_id')?.value).toBe('d1');
             expect(selectionGroup?.get('selected_service_id')?.value).toBeNull();
             expect(component.elementsFormArray.at(0).get('task.selection.selected_path.path')?.errors).toBeNull();
+        });
+    });
+
+    describe('task options under the heading of their kind (SNRGY-5200)', () => {
+        const pathOption = { path: 'state', characteristicId: '', functionId: 'set-on', isVoid: false, value: 'ON', type: 'https://schema.org/Text', aspectNodes: [], configurables: [] };
+        const device = (id: string, name: string) => ({
+            device: { id, name }, services: [{ id: 's-' + id, name: 'Set On' }], device_group: null, import: null, importType: null,
+            path_options: { ['s-' + id]: [pathOption] },
+        });
+        // the order of the automation-engine: by name across all kinds, so the device group generated for a
+        // device follows it, and a group named before every device comes first
+        const deployment = {
+            id: '', name: 'Plug', description: '', version: 3, executable: true,
+            diagram: { svg: '', xml_raw: '', xml_deployed: '' },
+            elements: [{
+                bpmn_id: 'Task_1', group: null, name: 'Set Device On', order: 0,
+                time_event: null, notification: null, message_event: null, conditional_event: null,
+                task: {
+                    parameter: {}, retries: 0,
+                    selection: {
+                        filter_criteria: {} as V2DeploymentsPreparedFilterCriteriaModel,
+                        selected_device_id: null, selected_service_id: null, selected_device_group_id: null, selected_import_id: null,
+                        selected_generic_event_source: null, selected_path: null,
+                        selection_options: [
+                            { device: null, services: [], device_group: { id: 'g-aaa', name: 'Aaa' }, import: null, importType: null },
+                            device('d-alpha', 'Alpha'),
+                            device('d-plug', 'Plug'),
+                            { device: null, services: [], device_group: { id: 'g-plug', name: 'Plug' }, import: null, importType: null },
+                        ],
+                    },
+                },
+            }],
+        } as unknown as V2DeploymentsPreparedModel;
+
+        // what the tests use of the ng-select inside the mtx-select of the task, which builds the panel from the items
+        interface DropdownEntry { label?: string; value: { group?: string }; children?: DropdownEntry[] }
+        interface Dropdown {
+            itemsList: { items: DropdownEntry[]; filteredItems: DropdownEntry[] };
+            toggleItem(entry: DropdownEntry | undefined): void;
+        }
+        function taskSelect(): Dropdown {
+            const select = fixture.debugElement.query(By.css('mtx-select[formcontrolname="selection_options_index"]'));
+            return select.componentInstance.ngSelect;
+        }
+
+        it('lists the devices first and the device groups after them, each under its heading', () => {
+            deploymentsServiceSpy.getPreparedDeployments.and.returnValue(of(JSON.parse(JSON.stringify(deployment))));
+            initSpies();
+
+            expect(component.selectionItems.get(0)).toEqual([
+                { value: 1, label: 'Alpha', group: 'Devices' },
+                { value: 2, label: 'Plug', group: 'Devices' },
+                { value: 0, label: 'Aaa', group: 'Device-Groups' },
+                { value: 3, label: 'Plug', group: 'Device-Groups' },
+            ]);
+            const headings = taskSelect().itemsList.filteredItems.filter((item) => item.children).map((item) => item.label);
+            expect(headings).toEqual(['Devices', 'Device-Groups']);
+        });
+
+        it('selects the device with its service and path, and the device group by its id', () => {
+            deploymentsServiceSpy.getPreparedDeployments.and.returnValue(of(JSON.parse(JSON.stringify(deployment))));
+            initSpies();
+            const selection = component.elementsFormArray.at(0).get('task.selection');
+            const entry = (label: string, group: string) =>
+                taskSelect().itemsList.items.find((item) => !item.children && item.label === label && item.value.group === group);
+
+            taskSelect().toggleItem(entry('Plug', 'Devices'));
+            fixture.detectChanges();
+            expect(selection?.get('selection_options_index')?.value).toBe(2);
+            expect(selection?.get('selected_device_id')?.value).toBe('d-plug');
+            expect(selection?.get('selected_service_id')?.value).toBe('s-d-plug');
+            expect(selection?.get('selected_path.path')?.value).toBe('state');
+            expect(selection?.valid).toBeTrue();
+
+            taskSelect().toggleItem(entry('Plug', 'Device-Groups'));
+            fixture.detectChanges();
+            expect(selection?.get('selection_options_index')?.value).toBe(3);
+            expect(selection?.get('selected_device_group_id')?.value).toBe('g-plug');
+            expect(selection?.get('selected_device_id')?.value).toBeNull();
+            expect(selection?.valid).toBeTrue();
         });
     });
 });
