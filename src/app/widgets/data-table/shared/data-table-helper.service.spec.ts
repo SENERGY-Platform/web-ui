@@ -29,23 +29,40 @@ import { DataTableHelperService } from './data-table-helper.service';
 describe('DataTableHelperService', () => {
     let service: DataTableHelperService;
     let deviceInstances: jasmine.SpyObj<DeviceInstancesService>;
+    let exports: jasmine.SpyObj<ExportService>;
+    let pipelines: jasmine.SpyObj<PipelineRegistryService>;
+    let operators: jasmine.SpyObj<OperatorRepoService>;
+    let importInstances: jasmine.SpyObj<ImportInstancesService>;
+    let importTypes: jasmine.SpyObj<ImportTypesService>;
 
     const selectables = [{ device: { id: 'device-1', name: 'Meter' } }] as DeviceSelectablesModel[];
 
     beforeEach(() => {
         deviceInstances = jasmine.createSpyObj('DeviceInstancesService', ['getDeviceSelections']);
         deviceInstances.getDeviceSelections.and.returnValue(of(selectables));
+        const deviceTypes = jasmine.createSpyObj('DeviceTypeService', ['getAspectsMeasuringFunctions', 'getAspectNodesWithMeasuringFunctionOfDevicesOnly']);
+        deviceTypes.getAspectNodesWithMeasuringFunctionOfDevicesOnly.and.returnValue(of([]));
+        exports = jasmine.createSpyObj('ExportService', ['getExports', 'userHasReadAuthorization']);
+        exports.getExports.and.returnValue(of({ instances: [], total: 0 } as never));
+        pipelines = jasmine.createSpyObj('PipelineRegistryService', ['getPipelines', 'userHasReadAuthorization']);
+        pipelines.getPipelines.and.returnValue(of([]));
+        operators = jasmine.createSpyObj('OperatorRepoService', ['getOperator', 'getAllOperators', 'userHasReadAuthorization']);
+        operators.getAllOperators.and.returnValue(of({ operators: [], totalCount: 0 }));
+        importInstances = jasmine.createSpyObj('ImportInstancesService', ['listImportInstances', 'userHasReadAuthorization']);
+        importInstances.listImportInstances.and.returnValue(of([]));
+        importTypes = jasmine.createSpyObj('ImportTypesService', ['getImportType', 'listImportTypes', 'userHasReadAuthorization']);
+        importTypes.listImportTypes.and.returnValue(of({ result: [], total: 0 }));
 
         TestBed.configureTestingModule({
             providers: [
                 DataTableHelperService,
                 { provide: DeviceInstancesService, useValue: deviceInstances },
-                { provide: DeviceTypeService, useValue: jasmine.createSpyObj('DeviceTypeService', ['getAspectsMeasuringFunctions']) },
-                { provide: ExportService, useValue: jasmine.createSpyObj('ExportService', ['getExports']) },
-                { provide: PipelineRegistryService, useValue: jasmine.createSpyObj('PipelineRegistryService', ['getPipelines']) },
-                { provide: OperatorRepoService, useValue: jasmine.createSpyObj('OperatorRepoService', ['getOperator']) },
-                { provide: ImportInstancesService, useValue: jasmine.createSpyObj('ImportInstancesService', ['listImportInstances']) },
-                { provide: ImportTypesService, useValue: jasmine.createSpyObj('ImportTypesService', ['getImportType']) },
+                { provide: DeviceTypeService, useValue: deviceTypes },
+                { provide: ExportService, useValue: exports },
+                { provide: PipelineRegistryService, useValue: pipelines },
+                { provide: OperatorRepoService, useValue: operators },
+                { provide: ImportInstancesService, useValue: importInstances },
+                { provide: ImportTypesService, useValue: importTypes },
             ],
         });
         service = TestBed.inject(DataTableHelperService);
@@ -68,6 +85,29 @@ describe('DataTableHelperService', () => {
                 expect(service.getDevicesOfFunctionAndAspect('aspect-1', 'function-2')).toEqual(selectables);
                 done();
             });
+        });
+    });
+
+    const readRights = (allowed: boolean) =>
+        [exports, pipelines, operators, importInstances, importTypes].forEach((spy) => (spy.userHasReadAuthorization as jasmine.Spy).and.returnValue(allowed));
+    const listCalls = () => [exports.getExports, pipelines.getPipelines, operators.getAllOperators, importInstances.listImportInstances, importTypes.listImportTypes];
+
+    // a read-only dashboard account got one 403 per list each time it opened the dialog
+    it('leaves out the lists the account may not read and still initializes', (done) => {
+        readRights(false);
+        service.initialize().subscribe(() => {
+            listCalls().forEach((call) => expect(call).not.toHaveBeenCalled());
+            expect(service.getPipelines()).toEqual([]);
+            expect(service.getImportTypes()).toEqual([]);
+            done();
+        });
+    });
+
+    it('loads every list the account may read', (done) => {
+        readRights(true);
+        service.initialize().subscribe(() => {
+            listCalls().forEach((call) => expect(call).toHaveBeenCalledTimes(1));
+            done();
         });
     });
 });

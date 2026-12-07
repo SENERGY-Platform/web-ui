@@ -173,6 +173,10 @@ export class DataTableHelperService {
         if (this.exportCache !== undefined) {
             return of(this.exportCache);
         }
+        // a list the account may not read stays empty instead of reporting a 403
+        if (!this.exportService.userHasReadAuthorization()) {
+            return of((this.exportCache = []));
+        }
         return this.exportService
             .getExports(true, '', -1, 0, 'name', 'asc', undefined, undefined)
             .pipe(map((exports) => (this.exportCache = exports === null ? [] : exports.instances || [])));
@@ -211,6 +215,9 @@ export class DataTableHelperService {
         if (this.pipelineCache !== undefined) {
             return of(this.pipelineCache);
         }
+        if (!this.pipelineRegistryService.userHasReadAuthorization()) {
+            return of((this.pipelineCache = []));
+        }
         return this.pipelineRegistryService.getPipelines().pipe(map((pipes) => (this.pipelineCache = pipes)));
     }
 
@@ -238,6 +245,9 @@ export class DataTableHelperService {
     }
 
     preloadAllOperators(): Observable<OperatorModel[]> {
+        if (!this.operatorRepoService.userHasReadAuthorization()) {
+            return of([]);
+        }
         return this.operatorRepoService.getAllOperators().pipe(
             map((operators) => {
                 operators.operators.forEach((operator) => this.operatorCache.set(operator._id || '', operator));
@@ -295,6 +305,9 @@ export class DataTableHelperService {
     }
 
     preloadImportInstances(): Observable<ImportInstancesModel[]> {
+        if (!this.importInstancesService.userHasReadAuthorization()) {
+            return of((this.importInstances = []));
+        }
         return this.importInstancesService.listImportInstances('', undefined, undefined, 'name.asc').pipe(
             map((instances) => {
                 this.importInstances = instances;
@@ -304,6 +317,9 @@ export class DataTableHelperService {
     }
 
     preloadImportTypes(): Observable<ImportTypeModel[]> {
+        if (!this.importTypesService.userHasReadAuthorization()) {
+            return of((this.importTypes = []));
+        }
         return this.importTypesService.listImportTypes('', undefined, undefined, 'name.asc').pipe(
             map((types) => {
                 this.importTypes = types.result;
