@@ -1,0 +1,332 @@
+/*
+ * Copyright 2026 InfAI (CC SES)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { ChangeDetectionStrategy, Component, DestroyRef, OnInit, inject } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { FormControl, ReactiveFormsModule, ValidationErrors } from '@angular/forms';
+import { ErrorStateMatcher } from '@angular/material/core';
+import { MatButton } from '@angular/material/button';
+import { MAT_DIALOG_DATA, MatDialogActions, MatDialogContent, MatDialogRef } from '@angular/material/dialog';
+import { MatFormField, MatLabel, MatError, MatSuffix } from '@angular/material/form-field';
+import { MatInput } from '@angular/material/input';
+import { MatOption, MatSelect } from '@angular/material/select';
+import { DatePipe } from '@angular/common';
+import { catchError, interval, map, Observable, of, Subscription, switchMap, take } from 'rxjs';
+import { DeviceCommandModel, DeviceCommandResponseModel, DeviceCommandService } from '../../../../core/services/device-command.service';
+import { DialogHeaderComponent } from '../../../../core/components/dialog-header/dialog-header.component';
+import { ExportDataService } from '../../../../widgets/shared/export-data.service';
+import { TimeValuePairModel } from '../../../../widgets/shared/export-data.model';
+import { DeviceInstanceModel } from '../shared/device-instances.model';
+import { MeterReadingSetter } from '../shared/meter-reading-setters';
+import { ambiguousReadings, MAX_METER_READING, parseMeterReading } from '../shared/meter-reading-input';
+
+export interface MeterReadingDialogData {
+    device: DeviceInstanceModel;
+    setters: MeterReadingSetter[];
+}
+
+/** How often the reading is read back after a successful command, and for how long. */
+export const CONFIRM_POLL_INTERVAL_MS = 3000;
+export const CONFIRM_POLL_LIMIT_MS = 45000;
+
+/** The platform waits this long for the device; the dialog cannot be closed meanwhile. */
+const COMMAND_TIMEOUT_SECONDS = 25;
+
+interface Reading {
+    value: number;
+    time: string | null;
+}
+
+/** A fetch of the reading: failed, or answered with the reading, which is null when the device has none. */
+type Fetched = { failed: true } | { failed: false; reading: Reading | null };
+
+type Step = 'input' | 'choose-separator' | 'confirm-lower' | 'confirm-no-reading' | 'sending' | 'done';
+/** timeout and unconfirmed leave open whether the device set the reading. */
+type Outcome = 'success' | 'timeout' | 'unconfirmed' | 'error';
+type Confirmation = 'waiting' | 'confirmed' | 'not-reported';
+type ReadingState = 'loading' | 'loaded' | 'failed';
+
+/** Marks the field invalid as soon as it holds text that is not a reading, not only after it was touched. */
+const invalidWhenFilled: ErrorStateMatcher = {
+    isErrorState: control => !!control && !!control.value && control.invalid,
+};
+
+@Component({
+    templateUrl: './device-instances-meter-reading-dialog.component.html',
+    styleUrls: ['./device-instances-meter-reading-dialog.component.css'],
+    changeDetection: ChangeDetectionStrategy.Eager,
+    providers: [{ provide: ErrorStateMatcher, useValue: invalidWhenFilled }],
+    imports: [DialogHeaderComponent, MatDialogContent, MatDialogActions, MatButton, MatFormField, MatLabel, MatError, MatSuffix, MatInput, MatSelect, MatOption, ReactiveFormsModule, DatePipe],
+})
+export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
+    private dialogRef = inject<MatDialogRef<DeviceInstancesMeterReadingDialogComponent>>(MatDialogRef);
+    private data = inject<MeterReadingDialogData>(MAT_DIALOG_DATA);
+    private exportDataService = inject(ExportDataService);
+    private deviceCommandService = inject(DeviceCommandService);
+    private destroyRef = inject(DestroyRef);
+
+    readonly device = this.data.device;
+    readonly setters = this.data.setters;
+    readonly maxReading = MAX_METER_READING;
+    setterIndex = 0;
+    input = new FormControl<string>('', { nonNullable: true, validators: [control => this.validateReading(control.value)] });
+
+    step: Step = 'input';
+    outcome: Outcome | null = null;
+    confirmation: Confirmation = 'waiting';
+    errorText = '';
+    sentValue: number | null = null;
+    /** The value waiting for a confirmation or a choice of the separator. */
+    pendingValue: number | null = null;
+    /** The reading of the selected setter; null while unknown and when the device has none. */
+    current: Reading | null = null;
+    readingState: ReadingState = 'loading';
+
+    private polling: Subscription | undefined;
+    private loadingCurrent: Subscription | undefined;
+
+    get setter(): MeterReadingSetter {
+        return this.setters[this.setterIndex];
+    }
+
+    get title(): string {
+        return this.device.display_name || this.device.name;
+    }
+
+    get parsed(): number | null {
+        return parseMeterReading(this.input.value);
+    }
+
+    /** Both readings of a text like "1.234", or null when the text is not ambiguous. */
+    get ambiguous(): { whole: number; decimal: number } | null {
+        return ambiguousReadings(this.input.value);
+    }
+
+    get placeholder(): string {
+        return this.current !== null ? String(this.current.value) : '0';
+    }
+
+    get canSubmit(): boolean {
+        return this.readingState === 'loaded' && this.input.valid && this.parsed !== null;
+    }
+
+    ngOnInit(): void {
+        this.loadCurrent();
+    }
+
+    /** A command in flight cannot be recalled, so the dialog stays open until the answer is in. */
+    close(): void {
+        if (this.step !== 'sending') {
+            this.dialogRef.close();
+        }
+    }
+
+    setterChanged(): void {
+        this.input.setValue('');
+        this.current = null;
+        this.loadCurrent();
+    }
+
+    retry(): void {
+        this.loadCurrent();
+    }
+
+    /** Needs the reading of the selected setter, so the comparison with the new value cannot be skipped. */
+    submit(): void {
+        const value = this.parsed;
+        if (this.step !== 'input' || !this.canSubmit || value === null) {
+            return;
+        }
+        if (this.ambiguous !== null) {
+            this.step = 'choose-separator';
+            return;
+        }
+        this.choose(value);
+    }
+
+    /** Takes the value the user meant and goes on to the check against the current reading. */
+    choose(value: number): void {
+        if (this.step !== 'input' && this.step !== 'choose-separator') {
+            return;
+        }
+        this.pendingValue = value;
+        if (this.current === null) {
+            this.step = 'confirm-no-reading';
+        } else if (value < this.current.value) {
+            this.step = 'confirm-lower';
+        } else {
+            this.send(value);
+        }
+    }
+
+    confirm(): void {
+        if ((this.step === 'confirm-lower' || this.step === 'confirm-no-reading') && this.pendingValue !== null) {
+            this.send(this.pendingValue);
+        }
+    }
+
+    back(): void {
+        if (this.step === 'sending') {
+            return;
+        }
+        this.step = 'input';
+        this.outcome = null;
+        this.pendingValue = null;
+    }
+
+    /** After an unknown outcome the typed value is dropped: the reading is looked at first and the value typed again. */
+    checkReading(): void {
+        this.input.setValue('');
+        this.step = 'input';
+        this.outcome = null;
+        this.pendingValue = null;
+        this.loadCurrent();
+    }
+
+    /** One command per call; the result is never retried, since a timeout does not say whether the device set the reading. */
+    private send(value: number): void {
+        if (this.step === 'sending') {
+            return;
+        }
+        this.step = 'sending';
+        this.dialogRef.disableClose = true;
+        this.sentValue = value;
+        this.polling?.unsubscribe();
+        const before = this.current;
+        const command: DeviceCommandModel = {
+            device_id: this.device.id,
+            service_id: this.setter.setService.id,
+            function_id: this.setter.functionId,
+            characteristic_id: this.setter.characteristicId,
+            aspect_ids: this.setter.aspectIds,
+            input: value,
+        };
+        this.deviceCommandService.runCommands([command], true, COMMAND_TIMEOUT_SECONDS).pipe(take(1), takeUntilDestroyed(this.destroyRef)).subscribe(responses => {
+            this.step = 'done';
+            this.dialogRef.disableClose = false;
+            if (responses.length === 1 && responses[0].status_code === 200) {
+                this.outcome = 'success';
+                this.confirmation = 'waiting';
+                this.confirm$(value, before);
+            } else if (responses.length === 0) {
+                // the service answers [] for any HTTP failure, including a lost response
+                this.outcome = 'unconfirmed';
+                this.loadCurrent();
+            } else if (responses.some(isTimeout)) {
+                this.outcome = 'timeout';
+                this.loadCurrent();
+            } else {
+                this.outcome = 'error';
+                this.errorText = errorText(responses);
+            }
+        });
+    }
+
+    /** Reads the reading back until the device reports the new value with a time after the old reading, or the limit passes. */
+    private confirm$(value: number, before: Reading | null): void {
+        const polls = Math.ceil(CONFIRM_POLL_LIMIT_MS / CONFIRM_POLL_INTERVAL_MS);
+        this.polling = interval(CONFIRM_POLL_INTERVAL_MS).pipe(
+            take(polls),
+            switchMap(() => this.fetchCurrent()),
+            takeUntilDestroyed(this.destroyRef),
+        ).subscribe({
+            next: fetched => {
+                // a failed poll leaves the reading shown as it is
+                if (fetched.failed) {
+                    return;
+                }
+                this.current = fetched.reading;
+                if (this.confirmation === 'waiting' && reported(fetched.reading, value, before)) {
+                    this.confirmation = 'confirmed';
+                    this.polling?.unsubscribe();
+                }
+            },
+            complete: () => {
+                if (this.confirmation === 'waiting') {
+                    this.confirmation = 'not-reported';
+                }
+            },
+        });
+    }
+
+    private loadCurrent(): void {
+        this.loadingCurrent?.unsubscribe();
+        this.readingState = 'loading';
+        this.loadingCurrent = this.fetchCurrent().pipe(takeUntilDestroyed(this.destroyRef)).subscribe(fetched => {
+            if (fetched.failed) {
+                this.readingState = 'failed';
+                return;
+            }
+            this.current = fetched.reading;
+            this.readingState = 'loaded';
+        });
+    }
+
+    private fetchCurrent(): Observable<Fetched> {
+        const setter = this.setter;
+        return this.exportDataService.getLastValuesTimescale([{
+            deviceId: this.device.id,
+            serviceId: setter.readService.id,
+            columnName: setter.readPath,
+        }]).pipe(
+            map((values: TimeValuePairModel[]): Fetched => ({ failed: false, reading: toReading(values?.[0]) })),
+            catchError(() => of<Fetched>({ failed: true })),
+        );
+    }
+
+    private validateReading(text: string): ValidationErrors | null {
+        if (!text) {
+            return null;
+        }
+        const value = parseMeterReading(text);
+        if (value === null) {
+            return { reading: true };
+        }
+        return this.setter?.integerOnly && !Number.isInteger(value) ? { integer: true } : null;
+    }
+}
+
+function toReading(pair: TimeValuePairModel | undefined): Reading | null {
+    if (pair === undefined || pair.value === null || pair.value === undefined || pair.value === '' || typeof pair.value === 'boolean') {
+        return null;
+    }
+    const value = Number(pair.value);
+    return Number.isFinite(value) ? { value, time: pair.time } : null;
+}
+
+function isTimeout(response: DeviceCommandResponseModel): boolean {
+    return response.status_code === 408 || (response.status_code !== 200 && String(response.message ?? '').toLowerCase().includes('timeout'));
+}
+
+function errorText(responses: DeviceCommandResponseModel[]): string {
+    const failed = responses.find(r => r.status_code !== 200);
+    if (failed === undefined) {
+        return 'The platform answered unexpectedly. Check the current reading before trying again.';
+    }
+    const message = typeof failed.message === 'string' && failed.message.length > 0 ? ': ' + failed.message : '';
+    return 'The device did not accept the reading (status ' + failed.status_code + ')' + message;
+}
+
+/** The new value has arrived when it equals the sent one and is newer than the reading before the command. */
+function reported(reading: Reading | null, sent: number, before: Reading | null): boolean {
+    if (reading === null || Math.abs(reading.value - sent) > 1e-9 * Math.max(1, Math.abs(sent))) {
+        return false;
+    }
+    if (before?.time === null || before?.time === undefined) {
+        return true;
+    }
+    return reading.time !== null && Date.parse(reading.time) > Date.parse(before.time);
+}

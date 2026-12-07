@@ -29,6 +29,7 @@ import { createSpyFromClass, Spy } from 'jasmine-auto-spies';
 import { DeviceInstancesService } from './shared/device-instances.service';
 import { of } from 'rxjs';
 import { DeviceTypeService } from '../../metadata/device-types-overview/shared/device-type.service';
+import { MeterReadingService } from './shared/meter-reading.service';
 import { ExportDataService } from 'src/app/widgets/shared/export-data.service';
 import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { PermissionsDialogService } from '../../permissions/shared/permissions-dialog.service';
@@ -76,6 +77,7 @@ describe('DeviceInstancesComponent', () => {
                     { provide: ActivatedRoute, useClass: ActivatedRouteStub },
                     { provide: DeviceInstancesService, useValue: deviceInstanceServiceSpy },
                     { provide: DeviceTypeService, useValue: deviceTypeServiceSpy },
+                    { provide: MeterReadingService, useValue: { settersOfTypes: () => of(new Map()) } },
                     { provide: ExportDataService, useValue: exportDataServiceSpy },
                     { provide: PermissionsDialogService, useValue: permissionsDialogServiceSpy },
                     provideHttpClient(withInterceptorsFromDi()),

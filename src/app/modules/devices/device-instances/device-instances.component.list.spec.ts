@@ -31,6 +31,7 @@ import { DeviceInstancesService } from './shared/device-instances.service';
 import { DeviceInstancesDialogService } from './shared/device-instances-dialog.service';
 import { DeviceInstanceModel } from './shared/device-instances.model';
 import { DeviceTypeService } from '../../metadata/device-types-overview/shared/device-type.service';
+import { MeterReadingService } from './shared/meter-reading.service';
 import { ExportDataService } from 'src/app/widgets/shared/export-data.service';
 import { PermissionsService } from '../../permissions/shared/permissions.service';
 import { PermissionsDialogService } from '../../permissions/shared/permissions-dialog.service';
@@ -76,6 +77,7 @@ describe('DeviceInstancesComponent list', () => {
                 { provide: DeviceInstancesService, useValue: service },
                 { provide: DeviceInstancesDialogService, useValue: dialogService },
                 { provide: DeviceTypeService, useValue: deviceTypeService },
+                { provide: MeterReadingService, useValue: { settersOfTypes: () => of(new Map()) } },
                 { provide: ExportDataService, useValue: exportDataService },
                 { provide: PermissionsService, useValue: {} },
                 { provide: PermissionsDialogService, useValue: {} },

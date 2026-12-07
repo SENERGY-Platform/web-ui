@@ -59,6 +59,7 @@ import { SpinnerComponent } from '../../../core/components/spinner/spinner.compo
 import { MatCheckbox } from '@angular/material/checkbox';
 import { MatMenuTrigger, MatMenu, MatMenuContent, MatMenuItem } from '@angular/material/menu';
 import { snackError, snackSuccess } from 'src/app/core/services/snack-bar-messages';
+import { MeterReadingService } from './shared/meter-reading.service';
 
 export interface DeviceInstancesRouterState {
     type: DeviceInstancesRouterStateTypesEnum | undefined | null;
@@ -98,6 +99,7 @@ export class DeviceInstancesComponent implements OnInit, AfterViewInit {
     private cd = inject(ChangeDetectorRef);
     private activatedRoute = inject(ActivatedRoute);
     private urlState = inject(UrlStateService);
+    private meterReadingService = inject(MeterReadingService);
 
     displayedColumns: string[] = [];
     maxShownAttributes = 3;
@@ -147,6 +149,11 @@ export class DeviceInstancesComponent implements OnInit, AfterViewInit {
     userHasShareAuthoriation = false;
 
     userIdToName: { [key: string]: string } = {};
+
+    /** Device types known to have a settable meter reading; filled lazily for the devices of the shown page. */
+    private meterReadingTypes = new Set<string>();
+    /** The device whose meter reading dialog the `set-reading` parameter opened, until that dialog is closed. */
+    private meterReadingDeepLink: string | null = null;
 
     ngOnInit(): void {
         this.checkAuthorization();
@@ -345,6 +352,53 @@ export class DeviceInstancesComponent implements OnInit, AfterViewInit {
     private setDevicesAndTotal(result: DeviceInstancesTotalModel) {
         this.dataSource.data = result.result;
         this.totalCount = result.total;
+        this.loadMeterReadingTypes(result.result);
+    }
+
+    private loadMeterReadingTypes(devices: DeviceInstanceModel[]) {
+        const typeIds = devices.filter(d => d.permissions?.execute && d.device_type_id).map(d => d.device_type_id);
+        if (typeIds.length === 0) {
+            return;
+        }
+        this.meterReadingService.settersOfTypes(typeIds).pipe(takeUntilDestroyed(this.destroyRef)).subscribe(setters => {
+            setters.forEach((found, typeId) => {
+                if (found.length > 0) {
+                    this.meterReadingTypes.add(typeId);
+                }
+            });
+            this.cd.markForCheck();
+        });
+    }
+
+    canSetMeterReading(device: DeviceInstanceModel): boolean {
+        return !!device.permissions?.execute && this.meterReadingTypes.has(device.device_type_id);
+    }
+
+    setMeterReading(device: DeviceInstanceModel): void {
+        this.deviceInstancesDialogService.openMeterReadingDialog(device).subscribe();
+    }
+
+    /** Opens the dialog for `set-reading=<device id>` and removes the parameter when it is closed or could not open. */
+    private openMeterReadingFromUrl(deviceId: string | null): void {
+        if (deviceId === null || deviceId === this.meterReadingDeepLink) {
+            return;
+        }
+        this.meterReadingDeepLink = deviceId;
+        const onPage = this.dataSource.data.find(d => d.id === deviceId);
+        const device$ = onPage !== undefined ? of(onPage) : this.deviceInstancesService.getDeviceInstance(deviceId);
+        device$.pipe(
+            concatMap(device => {
+                if (device === null) {
+                    snackError(this.snackBar, 'The device was not found.');
+                    return of(false);
+                }
+                return this.deviceInstancesDialogService.openMeterReadingDialog(device);
+            }),
+            takeUntilDestroyed(this.destroyRef),
+        ).subscribe(() => {
+            this.meterReadingDeepLink = null;
+            this.urlState.set({ 'set-reading': null });
+        });
     }
 
     reload() {
@@ -515,6 +569,7 @@ export class DeviceInstancesComponent implements OnInit, AfterViewInit {
                 }
             }
             this.cd.detectChanges();
+            this.openMeterReadingFromUrl(params?.get('set-reading') ?? null);
             // The first emission only reads the filters: the search subscription makes the opening load. A filter set
             // from this page is already in the fields and loads from its own call.
             if (!opening && this.filterState() !== before) {

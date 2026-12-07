@@ -34,11 +34,14 @@ import { DeviceInstancesService } from './device-instances.service';
 import { DeviceInstancesSelectDialogComponent } from '../dialogs/device-instances-select-dialog.component';
 import { forkJoin, Observable, of } from 'rxjs';
 import { LastValuesRequestElementTimescaleModel } from '../../../../widgets/shared/export-data.model';
-import { map, concatMap } from 'rxjs/operators';
+import { map, concatMap, switchMap } from 'rxjs/operators';
 import { DeviceInstancesReplaceDialogComponent } from '../dialogs/device-instances-replace-dialog/device-instances-replace-dialog.component';
 import { snackError, snackSuccess } from 'src/app/core/services/snack-bar-messages';
 import { dialogSize } from '../../../../core/dialog-size';
 import { environment } from '../../../../../environments/environment';
+import { ResponsiveService } from '../../../../core/services/responsive.service';
+import { DeviceInstancesMeterReadingDialogComponent, MeterReadingDialogData } from '../dialogs/device-instances-meter-reading-dialog.component';
+import { MeterReadingService } from './meter-reading.service';
 
 @Injectable({
     providedIn: 'root',
@@ -49,6 +52,8 @@ export class DeviceInstancesDialogService {
     private snackBar = inject(MatSnackBar);
     private deviceInstancesService = inject(DeviceInstancesService);
     private conceptsService = inject(ConceptsService);
+    private meterReadingService = inject(MeterReadingService);
+    private responsiveService = inject(ResponsiveService);
 
 
     openDeviceSelectDialog(): Observable<string[] | null | undefined> {
@@ -175,6 +180,34 @@ export class DeviceInstancesDialogService {
                 });
             });
         });
+    }
+
+    /**
+     * Opens the dialog that sets the reading of a meter. Emits true once that dialog was closed, false when none was
+     * opened because the device has no settable reading or the user may not send it commands; both tell the user.
+     */
+    openMeterReadingDialog(device: DeviceInstanceModel): Observable<boolean> {
+        if (!device.permissions?.execute) {
+            snackError(this.snackBar, 'You may not send commands to this device.');
+            return of(false);
+        }
+        return this.meterReadingService.settersOfType(device.device_type_id).pipe(
+            switchMap(setters => {
+                if (setters.length === 0) {
+                    snackError(this.snackBar, 'This device has no meter reading that can be set.');
+                    return of(false);
+                }
+                const dialogConfig = new MatDialogConfig<MeterReadingDialogData>();
+                dialogConfig.disableClose = false;
+                dialogConfig.data = { device, setters };
+                if (this.responsiveService.getActiveMqAlias() === 'xs') {
+                    Object.assign(dialogConfig, { width: '100vw', maxWidth: '100vw', height: '100%', maxHeight: '100vh' });
+                } else {
+                    Object.assign(dialogConfig, dialogSize('s'));
+                }
+                return this.dialog.open(DeviceInstancesMeterReadingDialogComponent, dialogConfig).afterClosed().pipe(map(() => true));
+            }),
+        );
     }
 
     openDeviceEditDialog(device: DeviceInstanceModel, userHasUpdateAuthorization: boolean, userHasUpdateDisplayNameAuthorization: boolean, userHasUpdateAttributesAuthorization: boolean, setSpinnerState?: (state: boolean) => void) {
