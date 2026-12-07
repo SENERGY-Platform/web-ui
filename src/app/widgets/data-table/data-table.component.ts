@@ -89,6 +89,11 @@ export class DataTableComponent implements OnInit {
     @Input() userHasUpdatePropertiesAuthorization = false;
     @Input() userHasUpdateNameAuthorization = false;
 
+    // numeric, so that "Meter 10" follows "Meter 9"
+    private static compareNames(a: DataTableComponentItem, b: DataTableComponentItem): number {
+        return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
+    }
+
     private static parseNumber(m: DataTableComponentItem, max: boolean): number {
         if (m.value == null) {
             if (max) {
@@ -175,7 +180,10 @@ export class DataTableComponent implements OnInit {
                 }
                 break;
         }
-        this.dashboardService.updateWidgetProperty(this.dashboardId, this.widget.id, [], this.widget.properties).subscribe();
+        // a read-only account still sorts, but only for this view
+        if (this.userHasUpdatePropertiesAuthorization) {
+            this.dashboardService.updateWidgetProperty(this.dashboardId, this.widget.id, [], this.widget.properties).subscribe();
+        }
         this.orderItems();
     }
 
@@ -444,9 +452,9 @@ export class DataTableComponent implements OnInit {
             this.items.sort((a, b) => {
                 switch (this.widget.properties.dataTable?.order) {
                     case DataTableOrderEnum.AlphabeticallyAsc:
-                        return a.name.charCodeAt(0) - b.name.charCodeAt(0);
+                        return DataTableComponent.compareNames(a, b);
                     case DataTableOrderEnum.AlphabeticallyDesc:
-                        return b.name.charCodeAt(0) - a.name.charCodeAt(0);
+                        return DataTableComponent.compareNames(b, a);
                     case DataTableOrderEnum.ValueAsc:
                         if (typeof a.value === 'string' || typeof b.value === 'string') {
                             return ('' + a.value).localeCompare('' + b.value);
