@@ -420,4 +420,137 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
             expect(commands.runCommands).toHaveBeenCalledTimes(1);
         }
     }));
+
+    describe('pulse factor', () => {
+        const factorSetter = {
+            kind: 'pulse-factor', setService: { id: 'urn:service:factor', name: 'SetFactor' }, functionId: 'urn:function:factor',
+            aspectIds: ['urn:aspect:a'], readService: { id: 'urn:service:read', name: 'Sensor' }, readPath: 'GAS.Teiler',
+            characteristicId: 'urn:char:imp', unit: 'imp/m³', integerOnly: true,
+        } as unknown as MeterReadingSetter;
+        const readingSetter = { ...setter, kind: 'reading' } as unknown as MeterReadingSetter;
+
+        beforeEach(() => {
+            lastValue = { time: '2026-12-01T10:00:00Z', value: 100 };
+        });
+
+        it('asks for a confirmation even when the new factor is higher, and sends nothing before it', fakeAsync(() => {
+            create({ setters: [factorSetter] });
+            component.input.setValue('200');
+            component.submit();
+            fixture.detectChanges();
+
+            expect(component.step).toBe('confirm-factor');
+            expect(text()).toContain('Changing the pulse factor from 100 to 200 keeps the meter reading shown on the device.');
+            expect(buttons()).toContain('Change factor');
+            expect(commands.runCommands).not.toHaveBeenCalled();
+            discardPeriodicTasks();
+        }));
+
+        it('names an unknown current factor in the confirmation', fakeAsync(() => {
+            lastValue = { time: null, value: null };
+            create({ setters: [factorSetter] });
+            component.input.setValue('200');
+            component.submit();
+            fixture.detectChanges();
+
+            expect(text()).toContain('from unknown to 200');
+        }));
+
+        it('sends exactly one command with the factor service, function, characteristic and an integer', fakeAsync(() => {
+            create({ setters: [factorSetter] });
+            component.input.setValue('200');
+            component.submit();
+            component.confirm();
+            component.confirm();
+
+            expect(commands.runCommands).toHaveBeenCalledOnceWith([{
+                device_id: device.id, service_id: 'urn:service:factor', function_id: 'urn:function:factor',
+                characteristic_id: 'urn:char:imp', aspect_ids: ['urn:aspect:a'], input: 200,
+            }], true, 25);
+            discardPeriodicTasks();
+        }));
+
+        it('rejects 0, a fraction and a value above the limit', fakeAsync(() => {
+            create({ setters: [factorSetter] });
+            for (const value of ['0', '2.5', '100001']) {
+                component.input.setValue(value);
+                component.submit();
+                expect(component.canSubmit).withContext(value).toBeFalse();
+            }
+            component.input.setValue('2.5');
+            expect(component.input.hasError('integer')).toBeTrue();
+            component.input.setValue('0');
+            expect(component.input.hasError('range')).toBeTrue();
+            expect(commands.runCommands).not.toHaveBeenCalled();
+        }));
+
+        it('takes the only valid reading of an ambiguous text without asking', fakeAsync(() => {
+            create({ setters: [factorSetter] });
+            component.input.setValue('1.234');
+
+            expect(component.canSubmit).toBeTrue();
+            expect(component.ambiguous).toBeNull();
+            expect(component.parsed).toBe(1234);
+        }));
+
+        it('uses the factor texts', fakeAsync(() => {
+            create({ setters: [factorSetter] });
+            fixture.detectChanges();
+
+            expect(text()).toContain('Current pulse factor');
+            expect(text()).toContain('New pulse factor');
+            expect(buttons()).toContain('Set pulse factor');
+        }));
+
+        it('offers to set the reading after a successful change, and switches to the reading setter', fakeAsync(() => {
+            create({ setters: [readingSetter, factorSetter] });
+            component.setterIndex = 1;
+            component.setterChanged();
+            component.input.setValue('200');
+            component.submit();
+            component.confirm();
+            fixture.detectChanges();
+
+            expect(component.outcome).toBe('success');
+            expect(text()).toContain('Pulse factor set to 200');
+            expect(text()).toContain('Now read the meter and set the reading.');
+            expect(buttons()).toContain('Set reading');
+
+            const loads = exportData.getLastValuesTimescale.calls.count();
+            component.setReading();
+            fixture.detectChanges();
+
+            expect(component.setterIndex).toBe(0);
+            expect(component.step).toBe('input');
+            expect(component.outcome).toBeNull();
+            expect(component.input.value).toBe('');
+            expect(exportData.getLastValuesTimescale.calls.count()).toBe(loads + 1);
+            expect(exportData.getLastValuesTimescale.calls.mostRecent().args).toEqual([[{ deviceId: device.id, serviceId: 'urn:service:read', columnName: 'GAS.Value' }]]);
+            tick(CONFIRM_POLL_LIMIT_MS);
+            expect(exportData.getLastValuesTimescale.calls.count()).toBe(loads + 1);
+        }));
+
+        it('offers no reading button when the dialog has no reading setter', fakeAsync(() => {
+            create({ setters: [factorSetter] });
+            component.input.setValue('200');
+            component.submit();
+            component.confirm();
+            fixture.detectChanges();
+
+            expect(buttons()).not.toContain('Set reading');
+            discardPeriodicTasks();
+        }));
+
+        it('explains a timeout in terms of the pulse factor', fakeAsync(() => {
+            create({ setters: [factorSetter], responses: [{ status_code: 408 }] });
+            component.input.setValue('200');
+            component.submit();
+            component.confirm();
+            fixture.detectChanges();
+
+            expect(text()).toContain('The pulse factor may or may not have been set. Check the current pulse factor before trying again.');
+            expect(buttons()).toContain('Check pulse factor');
+            tick(CONFIRM_POLL_LIMIT_MS);
+        }));
+    });
 });

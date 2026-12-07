@@ -21,7 +21,7 @@ import {
     DeviceTypeServiceModel
 } from '../../../metadata/device-types-overview/shared/device-type.model';
 import { DeviceTypeService } from '../../../metadata/device-types-overview/shared/device-type.service';
-import { findMeterReadingSetters, METER_READING_ATTRIBUTE, MeterReadingDetectionInput } from './meter-reading-setters';
+import { findMeterReadingSetters, METER_PULSE_FACTOR_ATTRIBUTE, METER_READING_ATTRIBUTE, MeterReadingDetectionInput } from './meter-reading-setters';
 
 const FLOAT = 'https://schema.org/Float';
 const STRUCT = 'https://schema.org/StructuredValue';
@@ -143,5 +143,44 @@ describe('findMeterReadingSetters', () => {
 
         expect(detect([other, better, tie, setReading()])[0].readService.id).toBe('BETTER');
         expect(detect([other, setReading()])[0].readService.id).toBe('OTHER');
+    });
+
+    describe('pulse factor', () => {
+        const INTEGER = 'https://schema.org/Integer';
+        const factorMeasuring = [...measuring, fn('get-constant', 'concept:constant')];
+        const factorControlling = [...controlling, fn('set-constant', 'concept:constant')];
+        const factorAttribute = [{ key: METER_PULSE_FACTOR_ATTRIBUTE, value: 'true', origin: 'device-type' }];
+        const sensorWithFactor = (constantFunction = 'get-constant') => service('SENSOR', DeviceTypeInteractionEnum.Event, [],
+            [root('GAS', [leaf('Value', 'get-volume', gasAspects), leaf('Teiler', constantFunction, ['aspect:gas'], 'char:imp', INTEGER)])]);
+        const setFactor = (attributes = factorAttribute) =>
+            service('GasTeiler', DeviceTypeInteractionEnum.Request, [leaf('value', 'set-constant', ['aspect:gas'], 'char:imp', INTEGER)], [], attributes);
+
+        function detectFactor(services: DeviceTypeServiceModel[]) {
+            return findMeterReadingSetters({
+                deviceType: { services }, measuringFunctions: factorMeasuring, controllingFunctions: factorControlling,
+                characteristics: [...characteristics, { id: 'char:imp', name: 'imp', display_unit: 'imp/m³', type: INTEGER }], valuePaths,
+            });
+        }
+
+        it('finds the reading setter first and the pulse factor setter second', () => {
+            const setters = detectFactor([sensorWithFactor(), setFactor(), setReading()]);
+
+            expect(setters.map(s => s.kind)).toEqual(['reading', 'pulse-factor']);
+            expect(setters[0].readPath).toBe('GAS.Value');
+            expect(setters[1].setService.id).toBe('GasTeiler');
+            expect(setters[1].functionId).toBe('set-constant');
+            expect(setters[1].readPath).toBe('GAS.Teiler');
+            expect(setters[1].characteristicId).toBe('char:imp');
+            expect(setters[1].unit).toBe('imp/m³');
+            expect(setters[1].integerOnly).toBeTrue();
+        });
+
+        it('skips a service that carries both attributes', () => {
+            expect(detectFactor([sensorWithFactor(), setFactor([...factorAttribute, ...marked])])).toEqual([]);
+        });
+
+        it('finds nothing when no event value is measured for the concept of the factor', () => {
+            expect(detectFactor([sensorWithFactor('get-temperature'), setFactor()])).toEqual([]);
+        });
     });
 });

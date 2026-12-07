@@ -27,11 +27,16 @@ import {
 /** Service attribute (value "true") that marks a request service as setting a meter reading. */
 export const METER_READING_ATTRIBUTE = 'senergy/meter-reading';
 
+/** Service attribute (value "true") that marks a request service as setting the pulse factor of a pulse-counting meter. */
+export const METER_PULSE_FACTOR_ATTRIBUTE = 'senergy/meter-pulse-factor';
+
 const INTEGER_TYPE = 'https://schema.org/Integer';
 const NUMERIC_TYPES = ['https://schema.org/Float', INTEGER_TYPE];
 
 /** A device command that sets an absolute reading, paired with the value that reports it. */
 export interface MeterReadingSetter {
+    /** What the command sets: the absolute reading or the pulse factor (pulses per unit) of a pulse counter. */
+    kind: 'reading' | 'pulse-factor';
     setService: DeviceTypeServiceModel;
     /** The controlling function of the input leaf. */
     functionId: string;
@@ -58,11 +63,15 @@ export interface MeterReadingDetectionInput {
 
 /** Whether the service carries the meter reading attribute; the key is exact, the value is compared case-insensitively. */
 export function hasMeterReadingAttribute(service: DeviceTypeServiceModel): boolean {
-    return (service.attributes ?? []).some(a => a.key === METER_READING_ATTRIBUTE && a.value.toLowerCase() === 'true');
+    return hasAttribute(service, METER_READING_ATTRIBUTE);
+}
+
+function hasAttribute(service: DeviceTypeServiceModel, key: string): boolean {
+    return (service.attributes ?? []).some(a => a.key === key && a.value.toLowerCase() === 'true');
 }
 
 /**
- * A request service with the meter reading attribute and a single numeric controlling input leaf is a setter when an
+ * A request service with the meter reading or the pulse factor attribute and a single numeric controlling input leaf is a setter when an
  * event service of the same device type reports a value of a measuring function of the same concept.
  */
 export function findMeterReadingSetters(input: MeterReadingDetectionInput): MeterReadingSetter[] {
@@ -91,7 +100,10 @@ export function findMeterReadingSetters(input: MeterReadingDetectionInput): Mete
         if (service.interaction !== DeviceTypeInteractionEnum.Request && service.interaction !== DeviceTypeInteractionEnum.EventAndRequest) {
             continue;
         }
-        if (!hasMeterReadingAttribute(service)) {
+        const isReading = hasMeterReadingAttribute(service);
+        const isFactor = hasAttribute(service, METER_PULSE_FACTOR_ATTRIBUTE);
+        // a service with both attributes does not say what it sets
+        if (isReading === isFactor) {
             continue;
         }
         if ((service.inputs ?? []).length !== 1) {
@@ -124,6 +136,7 @@ export function findMeterReadingSetters(input: MeterReadingDetectionInput): Mete
         }
         const characteristicId = best.variable.characteristic_id ?? '';
         setters.push({
+            kind: isReading ? 'reading' : 'pulse-factor',
             setService: service,
             functionId: fn.id,
             aspectIds,
@@ -134,5 +147,6 @@ export function findMeterReadingSetters(input: MeterReadingDetectionInput): Mete
             integerOnly: variable.type === INTEGER_TYPE,
         });
     }
-    return setters;
+    // reading setters first, so the dialog opens on the reading
+    return [...setters.filter(s => s.kind === 'reading'), ...setters.filter(s => s.kind === 'pulse-factor')];
 }

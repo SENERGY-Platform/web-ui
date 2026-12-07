@@ -19,7 +19,7 @@
 <mat-dialog-content>
   @if (setters.length > 1 && step === 'input') {
     <mat-form-field class="full-width">
-      <mat-label>Meter</mat-label>
+      <mat-label>Setting</mat-label>
       <mat-select [(value)]="setterIndex" (selectionChange)="setterChanged()">
         @for (s of setters; track s.setService.id; let i = $index) {
           <mat-option [value]="i">{{s.setService.name}}</mat-option>
@@ -29,13 +29,13 @@
   }
 
   <div class="current">
-    <span class="muted">Current reading</span>
+    <span class="muted">{{isFactor ? 'Current pulse factor' : 'Current reading'}}</span>
     @switch (readingState) {
       @case ('loading') {
         <span>Loading ...</span>
       }
       @case ('failed') {
-        <span class="warning">The current reading could not be loaded</span>
+        <span class="warning">{{isFactor ? 'The current pulse factor could not be loaded' : 'The current reading could not be loaded'}}</span>
         <button matButton type="button" (click)="retry()">Retry</button>
       }
       @default {
@@ -45,7 +45,7 @@
             <span class="muted">{{time | date:'dd.MM.yyyy - HH:mm:ss'}}</span>
           }
         } @else {
-          <span>No current reading</span>
+          <span>{{isFactor ? 'No current pulse factor' : 'No current reading'}}</span>
         }
       }
     }
@@ -54,14 +54,16 @@
   @switch (step) {
     @case ('input') {
       <mat-form-field class="full-width">
-        <mat-label>New reading</mat-label>
+        <mat-label>{{isFactor ? 'New pulse factor' : 'New reading'}}</mat-label>
         <input matInput type="text" inputmode="decimal" autocomplete="off" [placeholder]="placeholder"
-          [formControl]="input" (keydown.enter)="submit()" aria-label="New reading">
+          [formControl]="input" (keydown.enter)="submit()" [attr.aria-label]="isFactor ? 'New pulse factor' : 'New reading'">
         @if (setter.unit) {
           <span matTextSuffix>{{setter.unit}}</span>
         }
         @if (input.hasError('integer')) {
-          <mat-error>This meter takes whole numbers only.</mat-error>
+          <mat-error>{{isFactor ? 'The pulse factor is a whole number.' : 'This meter takes whole numbers only.'}}</mat-error>
+        } @else if (isFactor) {
+          <mat-error>Enter a whole number from 1 to {{maxFactor}}.</mat-error>
         } @else {
           <mat-error>Enter a number from 0 to {{maxReading}}, with a comma or a point as decimal separator.</mat-error>
         }
@@ -69,12 +71,15 @@
     }
     @case ('choose-separator') {
       @if (ambiguous; as options) {
-        <p>"{{input.value}}" can mean two readings. Which one do you mean?</p>
+        <p>"{{input.value}}" can mean two {{isFactor ? 'values' : 'readings'}}. Which one do you mean?</p>
         <div class="choices">
           <button matButton="outlined" type="button" (click)="choose(options.whole)">{{options.whole}}@if (setter.unit) { {{setter.unit}}}</button>
           <button matButton="outlined" type="button" (click)="choose(options.decimal)">{{options.decimal}}@if (setter.unit) { {{setter.unit}}}</button>
         </div>
       }
+    }
+    @case ('confirm-factor') {
+      <p class="warning">Changing the pulse factor from {{current?.value ?? 'unknown'}} to {{pendingValue}} keeps the meter reading shown on the device. If the reading was wrong because of the old factor, it stays wrong. Read the meter afterwards and set the reading.</p>
     }
     @case ('confirm-lower') {
       <p class="warning">The new reading is lower than the current one ({{current?.value}} → {{pendingValue}}). Set it anyway?</p>
@@ -83,29 +88,32 @@
       <p class="warning">There is no current reading to compare with. Set it anyway?</p>
     }
     @case ('sending') {
-      <p>Sending the reading to the device ...</p>
+      <p>{{isFactor ? 'Sending the pulse factor to the device ...' : 'Sending the reading to the device ...'}}</p>
     }
     @case ('done') {
       @switch (outcome) {
         @case ('success') {
-          <p>Reading set to {{sentValue}}@if (setter.unit) { {{setter.unit}}}.</p>
+          <p>{{isFactor ? 'Pulse factor' : 'Reading'}} set to {{sentValue}}@if (setter.unit) { {{setter.unit}}}.</p>
           @switch (confirmation) {
             @case ('waiting') {
-              <p class="muted">Waiting for the device to report the new reading ...</p>
+              <p class="muted">{{isFactor ? 'Waiting for the device to report the new pulse factor ...' : 'Waiting for the device to report the new reading ...'}}</p>
             }
             @case ('confirmed') {
               <p>Confirmed by the device.</p>
             }
             @case ('not-reported') {
-              <p class="muted">The device has not reported the new reading yet.</p>
+              <p class="muted">{{isFactor ? 'The device has not reported the new pulse factor yet.' : 'The device has not reported the new reading yet.'}}</p>
             }
+          }
+          @if (isFactor) {
+            <p>Now read the meter and set the reading.</p>
           }
         }
         @case ('timeout') {
-          <p class="warning">The device did not answer in time. The reading may or may not have been set. Check the current reading before trying again.</p>
+          <p class="warning">The device did not answer in time. The {{isFactor ? 'pulse factor' : 'reading'}} may or may not have been set. Check the current {{isFactor ? 'pulse factor' : 'reading'}} before trying again.</p>
         }
         @case ('unconfirmed') {
-          <p class="warning">The platform did not confirm the command. The reading may or may not have been set. Check the current reading before trying again.</p>
+          <p class="warning">The platform did not confirm the command. The {{isFactor ? 'pulse factor' : 'reading'}} may or may not have been set. Check the current {{isFactor ? 'pulse factor' : 'reading'}} before trying again.</p>
         }
         @case ('error') {
           <p class="warning">{{errorText}}</p>
@@ -119,10 +127,14 @@
   @switch (step) {
     @case ('input') {
       <button matButton type="button" (click)="close()">Cancel</button>
-      <button matButton="filled" type="button" [disabled]="!canSubmit" (click)="submit()">Set reading</button>
+      <button matButton="filled" type="button" [disabled]="!canSubmit" (click)="submit()">{{isFactor ? 'Set pulse factor' : 'Set reading'}}</button>
     }
     @case ('choose-separator') {
       <button matButton type="button" (click)="back()">Back</button>
+    }
+    @case ('confirm-factor') {
+      <button matButton type="button" (click)="back()">Back</button>
+      <button matButton="filled" type="button" (click)="confirm()">Change factor</button>
     }
     @case ('confirm-lower') {
       <button matButton type="button" (click)="back()">Back</button>
@@ -134,9 +146,11 @@
     }
     @case ('done') {
       @if (outcome === 'timeout' || outcome === 'unconfirmed') {
-        <button matButton type="button" (click)="checkReading()">Check reading</button>
+        <button matButton type="button" (click)="checkReading()">{{isFactor ? 'Check pulse factor' : 'Check reading'}}</button>
       } @else if (outcome === 'error') {
         <button matButton type="button" (click)="back()">Back</button>
+      } @else if (outcome === 'success' && isFactor && hasReadingSetter) {
+        <button matButton type="button" (click)="setReading()">Set reading</button>
       }
       <button matButton="filled" type="button" (click)="close()">Close</button>
     }

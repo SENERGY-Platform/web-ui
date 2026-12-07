@@ -45,6 +45,10 @@ export const CONFIRM_POLL_LIMIT_MS = 45000;
 /** The platform waits this long for the device; the dialog cannot be closed meanwhile. */
 const COMMAND_TIMEOUT_SECONDS = 25;
 
+/** Bounds of a pulse factor; anything else is taken for a typing error. */
+const MIN_PULSE_FACTOR = 1;
+const MAX_PULSE_FACTOR = 100000;
+
 interface Reading {
     value: number;
     time: string | null;
@@ -53,7 +57,7 @@ interface Reading {
 /** A fetch of the reading: failed, or answered with the reading, which is null when the device has none. */
 type Fetched = { failed: true } | { failed: false; reading: Reading | null };
 
-type Step = 'input' | 'choose-separator' | 'confirm-lower' | 'confirm-no-reading' | 'sending' | 'done';
+type Step = 'input' | 'choose-separator' | 'confirm-factor' | 'confirm-lower' | 'confirm-no-reading' | 'sending' | 'done';
 /** timeout and unconfirmed leave open whether the device set the reading. */
 type Outcome = 'success' | 'timeout' | 'unconfirmed' | 'error';
 type Confirmation = 'waiting' | 'confirmed' | 'not-reported';
@@ -106,13 +110,31 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
         return this.device.display_name || this.device.name;
     }
 
+    get isFactor(): boolean {
+        return this.setter.kind === 'pulse-factor';
+    }
+
+    get hasReadingSetter(): boolean {
+        return this.setters.some(s => s.kind !== 'pulse-factor');
+    }
+
+    get maxFactor(): number {
+        return MAX_PULSE_FACTOR;
+    }
+
     get parsed(): number | null {
+        const raw = ambiguousReadings(this.input.value);
+        if (raw !== null && this.ambiguous === null) {
+            // only one reading of the text is valid for this setter
+            return [raw.whole, raw.decimal].find(v => this.check(v) === null) ?? null;
+        }
         return parseMeterReading(this.input.value);
     }
 
-    /** Both readings of a text like "1.234", or null when the text is not ambiguous. */
+    /** Both readings of a text like "1.234" when both are valid for the selected setter, or null. */
     get ambiguous(): { whole: number; decimal: number } | null {
-        return ambiguousReadings(this.input.value);
+        const raw = ambiguousReadings(this.input.value);
+        return raw !== null && this.check(raw.whole) === null && this.check(raw.decimal) === null ? raw : null;
     }
 
     get placeholder(): string {
@@ -132,6 +154,21 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
         if (this.step !== 'sending') {
             this.dialogRef.close();
         }
+    }
+
+    /** After a factor change the reading has to be set from the real meter, so the dialog moves to the reading setter. */
+    setReading(): void {
+        const index = this.setters.findIndex(s => s.kind !== 'pulse-factor');
+        if (index < 0 || this.step === 'sending') {
+            return;
+        }
+        this.setterIndex = index;
+        this.step = 'input';
+        this.outcome = null;
+        this.pendingValue = null;
+        this.confirmation = 'waiting';
+        this.polling?.unsubscribe();
+        this.setterChanged();
     }
 
     setterChanged(): void {
@@ -163,7 +200,9 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
             return;
         }
         this.pendingValue = value;
-        if (this.current === null) {
+        if (this.isFactor) {
+            this.step = 'confirm-factor';
+        } else if (this.current === null) {
             this.step = 'confirm-no-reading';
         } else if (value < this.current.value) {
             this.step = 'confirm-lower';
@@ -173,7 +212,7 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
     }
 
     confirm(): void {
-        if ((this.step === 'confirm-lower' || this.step === 'confirm-no-reading') && this.pendingValue !== null) {
+        if ((this.step === 'confirm-factor' || this.step === 'confirm-lower' || this.step === 'confirm-no-reading') && this.pendingValue !== null) {
             this.send(this.pendingValue);
         }
     }
@@ -230,7 +269,7 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
                 this.loadCurrent();
             } else {
                 this.outcome = 'error';
-                this.errorText = errorText(responses);
+                this.errorText = errorText(responses, this.isFactor);
             }
         });
     }
@@ -291,9 +330,21 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
         if (!text) {
             return null;
         }
+        const raw = ambiguousReadings(text);
+        if (raw !== null) {
+            return this.check(raw.whole) === null || this.check(raw.decimal) === null ? null : this.check(raw.decimal);
+        }
         const value = parseMeterReading(text);
-        if (value === null) {
-            return { reading: true };
+        return value === null ? { reading: true } : this.check(value);
+    }
+
+    /** Whether a parsed number is acceptable for the selected setter. */
+    private check(value: number): ValidationErrors | null {
+        if (this.setter?.kind === 'pulse-factor') {
+            if (!Number.isInteger(value)) {
+                return { integer: true };
+            }
+            return value < MIN_PULSE_FACTOR || value > MAX_PULSE_FACTOR ? { range: true } : null;
         }
         return this.setter?.integerOnly && !Number.isInteger(value) ? { integer: true } : null;
     }
@@ -311,13 +362,14 @@ function isTimeout(response: DeviceCommandResponseModel): boolean {
     return response.status_code === 408 || (response.status_code !== 200 && String(response.message ?? '').toLowerCase().includes('timeout'));
 }
 
-function errorText(responses: DeviceCommandResponseModel[]): string {
+function errorText(responses: DeviceCommandResponseModel[], factor: boolean): string {
+    const noun = factor ? 'pulse factor' : 'reading';
     const failed = responses.find(r => r.status_code !== 200);
     if (failed === undefined) {
-        return 'The platform answered unexpectedly. Check the current reading before trying again.';
+        return 'The platform answered unexpectedly. Check the current ' + noun + ' before trying again.';
     }
     const message = typeof failed.message === 'string' && failed.message.length > 0 ? ': ' + failed.message : '';
-    return 'The device did not accept the reading (status ' + failed.status_code + ')' + message;
+    return 'The device did not accept the ' + noun + ' (status ' + failed.status_code + ')' + message;
 }
 
 /** The new value has arrived when it equals the sent one and is newer than the reading before the command. */
