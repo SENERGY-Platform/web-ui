@@ -26,7 +26,8 @@ import { MeterReadingSetter } from '../shared/meter-reading-setters';
 import {
     CONFIRM_POLL_INTERVAL_MS,
     CONFIRM_POLL_LIMIT_MS,
-    DeviceInstancesMeterReadingDialogComponent
+    DeviceInstancesMeterReadingDialogComponent,
+    setterLabels
 } from './device-instances-meter-reading-dialog.component';
 
 describe('DeviceInstancesMeterReadingDialogComponent', () => {
@@ -501,6 +502,23 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
             expect(text()).toContain('New pulse factor');
             expect(buttons()).toContain('Set pulse factor');
         }));
+
+        it('names each setting by what it sets, not by its service', fakeAsync(() => {
+            create({ setters: [readingSetter, factorSetter] });
+            fixture.detectChanges();
+            (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('.mat-mdc-select-trigger')!.click();
+            fixture.detectChanges();
+            tick();
+            const options = Array.from(document.querySelectorAll('mat-option')).map(o => (o.textContent ?? '').trim());
+
+            expect(options).toEqual(['Meter reading', 'Pulse factor']);
+            discardPeriodicTasks();
+        }));
+
+        it('adds the service name where two settings set the same', () => {
+            expect(setterLabels([readingSetter, factorSetter])).toEqual(['Meter reading', 'Pulse factor']);
+            expect(setterLabels([setter, secondSetter, factorSetter])).toEqual(['Meter reading (SetReading)', 'Meter reading (SetOther)', 'Pulse factor']);
+        });
 
         it('offers to set the reading after a successful change, and switches to the reading setter', fakeAsync(() => {
             create({ setters: [readingSetter, factorSetter] });

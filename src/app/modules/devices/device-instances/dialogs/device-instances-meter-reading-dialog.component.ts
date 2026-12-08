@@ -84,6 +84,7 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
 
     readonly device = this.data.device;
     readonly setters = this.data.setters;
+    readonly setterLabels = setterLabels(this.setters);
     readonly maxReading = MAX_METER_READING;
     setterIndex = 0;
     input = new FormControl<string>('', { nonNullable: true, validators: [control => this.validateReading(control.value)] });
@@ -348,6 +349,15 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
         }
         return this.setter?.integerOnly && !Number.isInteger(value) ? { integer: true } : null;
     }
+}
+
+/** What each setter sets, named by its service only where two of them set the same. */
+export function setterLabels(setters: MeterReadingSetter[]): string[] {
+    const kindLabel = (s: MeterReadingSetter) => (s.kind === 'pulse-factor' ? 'Pulse factor' : 'Meter reading');
+    return setters.map(s => {
+        const label = kindLabel(s);
+        return setters.filter(o => kindLabel(o) === label).length > 1 ? label + ' (' + s.setService.name + ')' : label;
+    });
 }
 
 function toReading(pair: TimeValuePairModel | undefined): Reading | null {

@@ -22,7 +22,7 @@
       <mat-label>Setting</mat-label>
       <mat-select [(value)]="setterIndex" (selectionChange)="setterChanged()">
         @for (s of setters; track s.setService.id; let i = $index) {
-          <mat-option [value]="i">{{s.setService.name}}</mat-option>
+          <mat-option [value]="i">{{setterLabels[i]}}</mat-option>
         }
       </mat-select>
     </mat-form-field>
