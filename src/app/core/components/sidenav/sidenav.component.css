@@ -45,6 +45,13 @@ mat-sidenav {
         border-radius: 0;
         border: none;
         --app-page-height: 100vh;
+        min-height: calc(100% - 64px);
+    }
+}
+
+@media screen and (max-width: 599px) {
+    .app-surface {
+        min-height: calc(100% - 56px);
     }
 }
 

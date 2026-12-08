@@ -82,3 +82,27 @@
     padding-right: 0;
 }
 .kind { display: flex; gap: 16px; margin-top: 4px; }
+
+/* Phones: the key takes its own line, so the value keeps room for its unit and hint; the links table scrolls. */
+@media screen and (max-width: 599px) {
+    .page {
+        padding: 0 16px 16px;
+    }
+
+    /* The hairline pairs key and value; the padding leaves room for a hint that wraps to two lines. */
+    .attribute {
+        flex-wrap: wrap;
+        padding-bottom: 20px;
+        margin-bottom: 12px;
+        border-bottom: var(--app-hairline);
+    }
+
+    .attribute > mat-form-field:first-child {
+        flex: 1 1 100% !important;
+    }
+
+    .links {
+        display: block;
+        overflow-x: auto;
+    }
+}

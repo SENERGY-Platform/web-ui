@@ -192,6 +192,15 @@ $heading-font: (Figtree, Inter, system-ui, Arial, sans-serif);
     padding-top: 12px;
   }
 
+  // Phones: every dialog takes the width less 8px per side, whatever width or minWidth its opener set inline.
+  @media screen and (max-width: 599px) {
+    .cdk-overlay-pane.mat-mdc-dialog-panel {
+      width: calc(100vw - 16px) !important;
+      min-width: 0 !important;
+      max-width: calc(100vw - 16px) !important;
+    }
+  }
+
   .mat-mdc-select-panel,
   .mat-mdc-autocomplete-panel,
   .mat-mdc-menu-panel {
@@ -281,6 +290,49 @@ $heading-font: (Figtree, Inter, system-ui, Arial, sans-serif);
     }
   }
 
+  // Phones: the page keeps 16px to the edges, a list keeps only the columns that identify a row and its state
+  // (the others carry .hide-xs), and the paginator drops its page-size picker so it fits on one line.
+  @media screen and (max-width: 599px) {
+    .page-body {
+      padding: 0 16px 16px;
+    }
+
+    th.hide-xs, td.hide-xs {
+      display: none;
+    }
+
+    // Narrower cells, and a long single-word name breaks instead of pushing the row menu out of the card.
+    .list-card {
+      th.mat-mdc-header-cell, td.mat-mdc-cell {
+        padding: 0 8px;
+      }
+
+      th.select-column, td.select-column {
+        width: 40px;
+        padding: 0 0 0 4px;
+      }
+
+      th.actions-column, td.actions-column {
+        width: 40px;
+        padding: 0 4px 0 0;
+      }
+
+      .name-cell {
+        overflow-wrap: anywhere;
+      }
+    }
+
+    .list-card .mat-mdc-paginator-page-size {
+      display: none;
+    }
+  }
+
+  @media screen and (min-width: 600px) {
+    .show-xs {
+      display: none;
+    }
+  }
+
   // A list page fills the surface and its table scrolls inside the card, so the page has exactly one vertical
   // scroller and keeps the header and paginator in view. The chain is surface, routed host, .page-body,
   // .list-card, .table-container; below 560px of height the page scrolls as a whole instead.
@@ -290,6 +342,15 @@ $heading-font: (Figtree, Inter, system-ui, Arial, sans-serif);
       flex-direction: column;
       // The surface's min-height in sidenav.component.css: viewport minus the 64px toolbar and the 8px margin.
       height: calc(100% - 64px - 8px);
+
+      // Below 960px the surface has no margin, and below 600px Material's toolbar is 56px high.
+      @media screen and (max-width: 959px) {
+        height: calc(100% - 64px);
+      }
+
+      @media screen and (max-width: 599px) {
+        height: calc(100% - 56px);
+      }
     }
 
     .app-surface > router-outlet + *:has(> .page-body > .list-card) {

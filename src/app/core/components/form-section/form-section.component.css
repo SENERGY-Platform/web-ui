@@ -54,3 +54,15 @@
     line-height: 16px;
     color: var(--mat-sys-on-surface-variant);
 }
+
+/* Phones: the actions move below the title instead of squeezing it and wrapping inside their buttons. */
+@media screen and (max-width: 599px) {
+    .section-header {
+        flex-wrap: wrap;
+        gap: 4px 8px;
+    }
+
+    .section-heading {
+        flex: 1 1 100%;
+    }
+}

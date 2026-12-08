@@ -71,3 +71,29 @@ senergy-searchbar {
 .selection-bar[hidden] {
     display: none;
 }
+
+/* Phones: the search takes the full width and the filters wrap onto the line below it. */
+@media screen and (max-width: 599px) {
+    :host {
+        padding: 0 16px;
+    }
+
+    .toolbar-row {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+
+    senergy-searchbar {
+        flex: 1 1 100%;
+        min-width: 0;
+    }
+
+    .selection-bar {
+        gap: 8px;
+        padding: 0 4px 0 12px;
+    }
+
+    .selection-actions {
+        flex-wrap: wrap;
+    }
+}

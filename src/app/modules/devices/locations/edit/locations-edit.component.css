@@ -80,3 +80,9 @@
     color: var(--mat-sys-on-surface-variant);
     flex: none;
 }
+
+@media screen and (max-width: 599px) {
+    .page {
+        padding: 0 16px 16px;
+    }
+}

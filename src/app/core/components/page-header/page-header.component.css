@@ -101,6 +101,10 @@
 }
 
 @media screen and (max-width: 599px) {
+    .page-header {
+        padding: 16px 16px 12px;
+    }
+
     :host(.compact) .page-header {
         flex-wrap: wrap;
     }
