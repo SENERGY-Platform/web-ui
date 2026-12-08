@@ -157,7 +157,7 @@
           <th mat-header-cell mat-sort-header *matHeaderCellDef>Name</th>
           <td mat-cell *matCellDef="let device" class="name-cell">
             {{device.display_name || device.name}}
-            <div class="muted show-xs">{{device.device_type_name}}</div>
+            <div class="muted show-lt-720">{{device.device_type_name}}</div>
           </td>
         </ng-container>
 
@@ -177,23 +177,23 @@
         </ng-container>
 
         <ng-container matColumnDef="device_type">
-          <th mat-header-cell *matHeaderCellDef class="hide-xs">Type</th>
-          <td mat-cell *matCellDef="let device" class="hide-xs" (click)="$event.stopPropagation()">
+          <th mat-header-cell *matHeaderCellDef class="hide-lt-720">Type</th>
+          <td mat-cell *matCellDef="let device" class="hide-lt-720" (click)="$event.stopPropagation()">
             <a [routerLink]="'/metadata/devicetypesoverview/devicetypes/' + device.device_type_id"
             [queryParams]="{'function': 'details'}">{{device.device_type_name}}</a>
           </td>
         </ng-container>
 
         <ng-container matColumnDef="usage">
-          <th mat-header-cell *matHeaderCellDef class="hide-xs num">Storage</th>
-          <td mat-cell *matCellDef="let device" class="hide-xs num" [matTooltip]="getUsageTooltip(device)">
+          <th mat-header-cell *matHeaderCellDef class="hide-lt-960 num">Storage</th>
+          <td mat-cell *matCellDef="let device" class="hide-lt-960 num" [matTooltip]="getUsageTooltip(device)">
             {{formatBytes(getUsage(device)?.bytes || -1)}}
           </td>
         </ng-container>
 
         <ng-container matColumnDef="attributes">
-          <th mat-header-cell *matHeaderCellDef class="hide-xs">Attributes</th>
-          <td mat-cell *matCellDef="let device" class="hide-xs" (click)="$event.stopPropagation()">
+          <th mat-header-cell *matHeaderCellDef class="hide-lt-960">Attributes</th>
+          <td mat-cell *matCellDef="let device" class="hide-lt-960" (click)="$event.stopPropagation()">
             <div class="attribute-chips">
               @for (attr of shownAttributes(device); track attr) {
                 <button type="button" class="attribute-chip"
@@ -216,15 +216,15 @@
         </ng-container>
 
         <ng-container matColumnDef="shared">
-          <th mat-header-cell *matHeaderCellDef class="hide-xs" mat-sort-header disableClear>Sharing</th>
-          <td mat-cell *matCellDef="let device" class="hide-xs">
+          <th mat-header-cell *matHeaderCellDef class="hide-lt-960" mat-sort-header disableClear>Sharing</th>
+          <td mat-cell *matCellDef="let device" class="hide-lt-960">
             @if (device.shared) {
               <span class="type-chip" matTooltip="Shared by {{userIdToName[device.owner_id] || 'another user'}}">Shared</span>
             }
           </td>
         </ng-container>
 
-        <ng-container matColumnDef="actions">
+        <ng-container matColumnDef="actions" stickyEnd>
           <th mat-header-cell *matHeaderCellDef class="actions-column"><span class="cdk-visually-hidden">Actions</span></th>
           <td mat-cell *matCellDef="let device" class="actions-column">
             <button mat-icon-button [matMenuTriggerFor]="rowMenu" (click)="$event.stopPropagation()" aria-label="Actions">

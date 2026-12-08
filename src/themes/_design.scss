@@ -288,20 +288,66 @@ $heading-font: (Figtree, Inter, system-ui, Arial, sans-serif);
     &[hidden] {
       display: none;
     }
+
+    // The row menu (stickyEnd) stays in view; inherit keeps the row's hover and state colours on the pinned cell.
+    td.mat-mdc-table-sticky {
+      background-color: inherit;
+    }
   }
 
-  // Phones: the page keeps 16px to the edges, a list keeps only the columns that identify a row and its state
-  // (the others carry .hide-xs), and the paginator drops its page-size picker so it fits on one line.
+  // Columns drop out by the width of their card, not of the viewport, so a table never needs to scroll sideways:
+  // a column with .hide-lt-<n> is hidden while the card is narrower than n px, and .show-lt-<n> brings in what it
+  // carried, e.g. as a second line under the name. Name, state and row menu never carry one.
+  .list-card {
+    container: list-card / inline-size;
+  }
+
+  .show-lt-960, .show-lt-720, .show-lt-480 {
+    display: none;
+  }
+
+  @container list-card (max-width: 959.98px) {
+    th.hide-lt-960, td.hide-lt-960 {
+      display: none;
+    }
+
+    .show-lt-960 {
+      display: block;
+    }
+  }
+
+  @container list-card (max-width: 719.98px) {
+    th.hide-lt-720, td.hide-lt-720 {
+      display: none;
+    }
+
+    .show-lt-720 {
+      display: block;
+    }
+
+    // A long single-word name breaks instead of pushing the row menu out of the card.
+    .name-cell {
+      overflow-wrap: anywhere;
+    }
+  }
+
+  @container list-card (max-width: 479.98px) {
+    th.hide-lt-480, td.hide-lt-480 {
+      display: none;
+    }
+
+    .show-lt-480 {
+      display: block;
+    }
+  }
+
+  // Phones: the page keeps 16px to the edges, cells get narrower, and the paginator drops its page-size picker so
+  // it fits on one line.
   @media screen and (max-width: 599px) {
     .page-body {
       padding: 0 16px 16px;
     }
 
-    th.hide-xs, td.hide-xs {
-      display: none;
-    }
-
-    // Narrower cells, and a long single-word name breaks instead of pushing the row menu out of the card.
     .list-card {
       th.mat-mdc-header-cell, td.mat-mdc-cell {
         padding: 0 8px;
@@ -316,10 +362,6 @@ $heading-font: (Figtree, Inter, system-ui, Arial, sans-serif);
         width: 40px;
         padding: 0 4px 0 0;
       }
-
-      .name-cell {
-        overflow-wrap: anywhere;
-      }
     }
 
     .list-card .mat-mdc-paginator-page-size {
@@ -327,29 +369,21 @@ $heading-font: (Figtree, Inter, system-ui, Arial, sans-serif);
     }
   }
 
-  @media screen and (min-width: 600px) {
-    .show-xs {
-      display: none;
-    }
-  }
 
   // A list page fills the surface and its table scrolls inside the card, so the page has exactly one vertical
   // scroller and keeps the header and paginator in view. The chain is surface, routed host, .page-body,
-  // .list-card, .table-container; below 560px of height the page scrolls as a whole instead.
-  @media (min-height: 560px) {
+  // .list-card, .table-container. On a phone or below 560px of height the page scrolls as a whole instead: the
+  // header and search would leave the table too small a window to scroll in.
+  @media (min-height: 560px) and (min-width: 600px) {
     .app-surface:has(> router-outlet + * > .page-body > .list-card) {
       display: flex;
       flex-direction: column;
       // The surface's min-height in sidenav.component.css: viewport minus the 64px toolbar and the 8px margin.
       height: calc(100% - 64px - 8px);
 
-      // Below 960px the surface has no margin, and below 600px Material's toolbar is 56px high.
+      // Below 960px the surface has no margin.
       @media screen and (max-width: 959px) {
         height: calc(100% - 64px);
-      }
-
-      @media screen and (max-width: 599px) {
-        height: calc(100% - 56px);
       }
     }
 
