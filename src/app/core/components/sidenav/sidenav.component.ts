@@ -138,7 +138,8 @@ export class SidenavComponent implements OnInit, AfterViewInit {
                 this.sidenav.close();
                 this.sidenav.mode = 'over';
                 this.sidenav.disableClose = false;
-                this.sidenav.fixedTopGap = 0;
+                // Below the toolbar, which Material shrinks to 56px under 600px: with no gap it covers the first entries.
+                this.sidenav.fixedTopGap = mqAlias === 'xs' ? 56 : 64;
                 this.zIndex = -1;
             } else {
                 this.sidenav.mode = 'side';
