@@ -22,14 +22,18 @@ import { MatButton } from '@angular/material/button';
 import { MAT_DIALOG_DATA, MatDialogActions, MatDialogContent, MatDialogRef } from '@angular/material/dialog';
 import { MatFormField, MatLabel, MatError, MatSuffix } from '@angular/material/form-field';
 import { MatInput } from '@angular/material/input';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { MatOption, MatSelect } from '@angular/material/select';
 import { DatePipe } from '@angular/common';
 import { catchError, interval, map, Observable, of, Subscription, switchMap, take } from 'rxjs';
 import { DeviceCommandModel, DeviceCommandResponseModel, DeviceCommandService } from '../../../../core/services/device-command.service';
 import { DialogHeaderComponent } from '../../../../core/components/dialog-header/dialog-header.component';
+import { snackError } from '../../../../core/services/snack-bar-messages';
 import { ExportDataService } from '../../../../widgets/shared/export-data.service';
 import { TimeValuePairModel } from '../../../../widgets/shared/export-data.model';
 import { DeviceInstanceModel } from '../shared/device-instances.model';
+import { counterResetSwap, openMeterLinks } from '../../things/shared/things.model';
+import { ThingsService } from '../../things/shared/things.service';
 import { MeterReadingSetter } from '../shared/meter-reading-setters';
 import { ambiguousReadings, MAX_METER_READING, parseMeterReading } from '../shared/meter-reading-input';
 
@@ -62,6 +66,10 @@ type Step = 'input' | 'choose-separator' | 'confirm-factor' | 'confirm-lower' | 
 type Outcome = 'success' | 'timeout' | 'unconfirmed' | 'error';
 type Confirmation = 'waiting' | 'confirmed' | 'not-reported';
 type ReadingState = 'loading' | 'loaded' | 'failed';
+/** Whether the reset was recorded on the meter thing of the device: none when the device has no meter. */
+type Correction = 'none' | 'recording' | 'recorded' | 'failed';
+
+export const CORRECTION_FAILED_MESSAGE = 'The reading was set, but the correction could not be recorded on the meter. The consumption around the change may be wrong.';
 
 /** Marks the field invalid as soon as it holds text that is not a reading, not only after it was touched. */
 const invalidWhenFilled: ErrorStateMatcher = {
@@ -81,6 +89,8 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
     private exportDataService = inject(ExportDataService);
     private deviceCommandService = inject(DeviceCommandService);
     private destroyRef = inject(DestroyRef);
+    private thingsService = inject(ThingsService);
+    private snackBar = inject(MatSnackBar);
 
     readonly device = this.data.device;
     readonly setters = this.data.setters;
@@ -92,6 +102,7 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
     step: Step = 'input';
     outcome: Outcome | null = null;
     confirmation: Confirmation = 'waiting';
+    correction: Correction = 'none';
     errorText = '';
     sentValue: number | null = null;
     /** The value waiting for a confirmation or a choice of the separator. */
@@ -168,6 +179,7 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
         this.outcome = null;
         this.pendingValue = null;
         this.confirmation = 'waiting';
+        this.correction = 'none';
         this.polling?.unsubscribe();
         this.setterChanged();
     }
@@ -246,6 +258,9 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
         this.sentValue = value;
         this.polling?.unsubscribe();
         const before = this.current;
+        this.correction = 'none';
+        // values before this instant are the old counter, the first one after it already the new one
+        const at = new Date().toISOString();
         const command: DeviceCommandModel = {
             device_id: this.device.id,
             service_id: this.setter.setService.id,
@@ -261,6 +276,7 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
                 this.outcome = 'success';
                 this.confirmation = 'waiting';
                 this.confirm$(value, before);
+                this.recordOnMeter(value, before, at);
             } else if (responses.length === 0) {
                 // the service answers [] for any HTTP failure, including a lost response
                 this.outcome = 'unconfirmed';
@@ -271,6 +287,41 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
             } else {
                 this.outcome = 'error';
                 this.errorText = errorText(responses, this.isFactor);
+            }
+        });
+    }
+
+    /**
+     * A new reading makes the stored series jump, so a device on a meter thing gets a counter reset at `at`. The pulse
+     * factor changes no reading and records nothing. Runs on after the dialog is closed, so the reset is not lost.
+     */
+    private recordOnMeter(value: number, before: Reading | null, at: string): void {
+        if (this.isFactor) {
+            return;
+        }
+        const column = { service_id: this.setter.readService.id, column: this.setter.readPath };
+        const deviceId = this.device.id;
+        this.correction = 'recording';
+        this.thingsService.getThingsByDevices([deviceId]).pipe(
+            take(1),
+            switchMap((things): Observable<Correction> => {
+                if (things === undefined) {
+                    return of('failed');
+                }
+                const open = openMeterLinks(things, deviceId)[0];
+                if (open === undefined) {
+                    return of('none');
+                }
+                const swap = counterResetSwap(open.link, column, at, before?.value ?? null, value);
+                return this.thingsService.swapDeviceLink(open.thing.id, open.link.id, swap).pipe(
+                    take(1),
+                    map((thing): Correction => (thing === null ? 'failed' : 'recorded')),
+                );
+            }),
+        ).subscribe(result => {
+            this.correction = result;
+            if (result === 'failed') {
+                snackError(this.snackBar, CORRECTION_FAILED_MESSAGE);
             }
         });
     }

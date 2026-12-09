@@ -20,11 +20,15 @@ import { MAT_DIALOG_DATA, MatDialogRef } from '@angular/material/dialog';
 import { createSpyFromClass, Spy } from 'jasmine-auto-spies';
 import { Observable, of, Subject, throwError } from 'rxjs';
 import { DeviceCommandResponseModel, DeviceCommandService } from '../../../../core/services/device-command.service';
+import { ThingModel } from '../../things/shared/things.model';
+import { ThingsService } from '../../things/shared/things.service';
+import { MatSnackBar } from '@angular/material/snack-bar';
 import { ExportDataService } from '../../../../widgets/shared/export-data.service';
 import { DeviceInstanceModel } from '../shared/device-instances.model';
 import { MeterReadingSetter } from '../shared/meter-reading-setters';
 import {
     CONFIRM_POLL_INTERVAL_MS,
+    CORRECTION_FAILED_MESSAGE,
     CONFIRM_POLL_LIMIT_MS,
     DeviceInstancesMeterReadingDialogComponent,
     setterLabels
@@ -36,6 +40,8 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
     let commands: Spy<DeviceCommandService>;
     let exportData: Spy<ExportDataService>;
     let dialogRef: Spy<MatDialogRef<DeviceInstancesMeterReadingDialogComponent>>;
+    let things: Spy<ThingsService>;
+    let snackBar: Spy<MatSnackBar>;
     let lastValue: { time: string | null; value: number | null };
     let fetch: () => Observable<unknown>;
 
@@ -57,6 +63,9 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
         commands = createSpyFromClass(DeviceCommandService);
         exportData = createSpyFromClass(ExportDataService);
         dialogRef = createSpyFromClass(MatDialogRef<DeviceInstancesMeterReadingDialogComponent>);
+        things = createSpyFromClass(ThingsService);
+        things.getThingsByDevices.and.returnValue(of([]));
+        snackBar = createSpyFromClass(MatSnackBar);
         commands.runCommands.and.returnValue(Array.isArray(responses) ? of(responses) : responses);
         exportData.getLastValuesTimescale.and.callFake(() => fetch() as never);
         TestBed.configureTestingModule({
@@ -65,6 +74,8 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
                 { provide: DeviceCommandService, useValue: commands },
                 { provide: ExportDataService, useValue: exportData },
                 { provide: MatDialogRef, useValue: dialogRef },
+                { provide: ThingsService, useValue: things },
+                { provide: MatSnackBar, useValue: snackBar },
                 { provide: MAT_DIALOG_DATA, useValue: { device, setters: options.setters ?? [setter] } },
             ],
         });
@@ -422,6 +433,111 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
         }
     }));
 
+    describe('counter reset on the meter thing', () => {
+        const meter = (extra: Partial<ThingModel> = {}) => ({
+            id: 'thing1', name: 'Gas 01', kind: 'meter', attributes: [], content_variables: [], owner_id: 'o',
+            device_links: [
+                { id: 'old', device_id: device.id, from: '2025-01-01T00:00:00Z', until: '2025-06-01T00:00:00Z' },
+                { id: 'open', device_id: device.id, from: '2025-06-01T00:00:00Z', until: null, factor: 2,
+                    readings: [{ service_id: 'urn:service:read', column: 'GAS.Value', from_value: 1 }] },
+            ],
+            ...extra,
+        }) as ThingModel;
+
+        beforeEach(() => jasmine.clock().install());
+        afterEach(() => jasmine.clock().uninstall());
+
+        it('swaps the open link on the same device, at the instant before the command, with the old and the new reading', fakeAsync(() => {
+            jasmine.clock().mockDate(new Date('2026-12-09T10:00:00.123Z'));
+            create();
+            things.getThingsByDevices.and.returnValue(of([meter()]));
+            things.swapDeviceLink.and.returnValue(of(meter()));
+            component.input.setValue('150');
+            component.submit();
+            fixture.detectChanges();
+
+            expect(things.getThingsByDevices).toHaveBeenCalledOnceWith([device.id]);
+            expect(things.swapDeviceLink).toHaveBeenCalledOnceWith('thing1', 'open', {
+                at: '2026-12-09T10:00:00.123Z', device_id: device.id, factor: 2,
+                until_values: [{ service_id: 'urn:service:read', column: 'GAS.Value', until_value: 100 }],
+                readings: [{ service_id: 'urn:service:read', column: 'GAS.Value', from_value: 150 }],
+            });
+            expect(text()).toContain('The correction is recorded on the meter.');
+            discardPeriodicTasks();
+        }));
+
+        it('leaves until_values empty when the device had no reading', fakeAsync(() => {
+            lastValue = { time: null, value: null };
+            create();
+            things.getThingsByDevices.and.returnValue(of([meter()]));
+            things.swapDeviceLink.and.returnValue(of(meter()));
+            component.input.setValue('5');
+            component.submit();
+            component.confirm();
+
+            expect(things.swapDeviceLink.calls.mostRecent().args[2].until_values).toEqual([]);
+            discardPeriodicTasks();
+        }));
+
+        it('does nothing extra when the device has no open link on a meter', fakeAsync(() => {
+            create();
+            things.getThingsByDevices.and.returnValue(of([meter({ kind: 'consumer' }), meter({ device_links: [] })]));
+            component.input.setValue('150');
+            component.submit();
+
+            expect(things.swapDeviceLink).not.toHaveBeenCalled();
+            expect(component.correction).toBe('none');
+            discardPeriodicTasks();
+        }));
+
+        it('does not ask for things when the command failed', fakeAsync(() => {
+            create({ responses: [{ status_code: 500, message: 'no' }] });
+            component.input.setValue('150');
+            component.submit();
+
+            expect(things.getThingsByDevices).not.toHaveBeenCalled();
+        }));
+
+        it('keeps the reading set and says so when the swap fails', fakeAsync(() => {
+            create();
+            things.getThingsByDevices.and.returnValue(of([meter()]));
+            things.swapDeviceLink.and.returnValue(of(null));
+            component.input.setValue('150');
+            component.submit();
+            fixture.detectChanges();
+
+            expect(component.outcome).toBe('success');
+            expect(snackBar.open).toHaveBeenCalledWith(CORRECTION_FAILED_MESSAGE, 'close', jasmine.anything());
+            expect(text()).toContain('The correction could not be recorded on the meter.');
+            discardPeriodicTasks();
+        }));
+
+        it('also reports it when the meter lookup fails', fakeAsync(() => {
+            create();
+            things.getThingsByDevices.and.returnValue(of(undefined));
+            component.input.setValue('150');
+            component.submit();
+
+            expect(things.swapDeviceLink).not.toHaveBeenCalled();
+            expect(component.correction).toBe('failed');
+            discardPeriodicTasks();
+        }));
+
+        it('still swaps when the dialog is closed while the lookup is pending', fakeAsync(() => {
+            const lookup = new Subject<ThingModel[]>();
+            create();
+            things.getThingsByDevices.and.returnValue(lookup as never);
+            things.swapDeviceLink.and.returnValue(of(meter()));
+            component.input.setValue('150');
+            component.submit();
+            fixture.destroy();
+            lookup.next([meter()]);
+
+            expect(things.swapDeviceLink).toHaveBeenCalledTimes(1);
+            discardPeriodicTasks();
+        }));
+    });
+
     describe('pulse factor', () => {
         const factorSetter = {
             kind: 'pulse-factor', setService: { id: 'urn:service:factor', name: 'SetFactor' }, functionId: 'urn:function:factor',
@@ -492,6 +608,17 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
             expect(component.canSubmit).toBeTrue();
             expect(component.ambiguous).toBeNull();
             expect(component.parsed).toBe(1234);
+        }));
+
+        it('records nothing on the meter for a pure factor change', fakeAsync(() => {
+            create({ setters: [factorSetter] });
+            component.input.setValue('40');
+            component.submit();
+            component.confirm();
+
+            expect(commands.runCommands).toHaveBeenCalledTimes(1);
+            expect(things.getThingsByDevices).not.toHaveBeenCalled();
+            discardPeriodicTasks();
         }));
 
         it('uses the factor texts', fakeAsync(() => {

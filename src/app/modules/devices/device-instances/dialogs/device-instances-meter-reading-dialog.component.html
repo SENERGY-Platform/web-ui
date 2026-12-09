@@ -105,6 +105,17 @@
               <p class="muted">{{isFactor ? 'The device has not reported the new pulse factor yet.' : 'The device has not reported the new reading yet.'}}</p>
             }
           }
+          @switch (correction) {
+            @case ('recording') {
+              <p class="muted">Recording the correction on the meter ...</p>
+            }
+            @case ('recorded') {
+              <p>The correction is recorded on the meter.</p>
+            }
+            @case ('failed') {
+              <p class="warning">The correction could not be recorded on the meter. The consumption around the change may be wrong.</p>
+            }
+          }
           @if (isFactor) {
             <p>Now read the meter and set the reading.</p>
           }

@@ -123,6 +123,31 @@ export function openMeterLinks(things: ThingModel[], deviceId: string): OpenMete
     return result;
 }
 
+/**
+ * The swap that records a counter reset on the same device: the open link ends at `at` and an identical one starts, with
+ * the new reading as its installation reading. The removal reading is sent only when it is known and the ended link has
+ * a reading of that column, since the server refuses an `until_value` that names none.
+ */
+export function counterResetSwap(
+    link: ThingDeviceLinkModel,
+    column: { service_id: string; column: string },
+    at: string,
+    oldValue: number | null,
+    newValue: number,
+): ThingDeviceLinkSwapModel {
+    const known = (link.readings ?? []).some((r) => r.service_id === column.service_id && r.column === column.column);
+    const swap: ThingDeviceLinkSwapModel = {
+        at,
+        device_id: link.device_id,
+        until_values: oldValue !== null && known ? [{ ...column, until_value: oldValue }] : [],
+        readings: [{ ...column, from_value: newValue }],
+    };
+    if (link.factor !== undefined && link.factor !== null) {
+        swap.factor = link.factor;
+    }
+    return swap;
+}
+
 /** One typed reading of a form row: the entry has to be a number; an empty entry means no reading. */
 export function parseReadingValue(raw: string | number | null | undefined): number | null | undefined {
     if (raw === null || raw === undefined || String(raw).trim() === '') {

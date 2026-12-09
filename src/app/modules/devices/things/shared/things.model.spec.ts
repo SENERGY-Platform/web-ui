@@ -15,7 +15,7 @@
  */
 
 
-import { ThingModel, openMeterLinks, parseFactor, parseReadingValue, thingAttributeError } from './things.model';
+import { ThingModel, counterResetSwap, openMeterLinks, parseFactor, parseReadingValue, thingAttributeError } from './things.model';
 
 describe('thingAttributeError', () => {
     const now = new Date('2026-11-12T12:00:00Z');
@@ -101,5 +101,27 @@ describe('parseReadingValue and parseFactor', () => {
         expect(parseFactor('')).toBeUndefined();
         expect(parseFactor('0')).toBeNull();
         expect(parseFactor('-2')).toBeNull();
+    });
+});
+
+describe('counterResetSwap', () => {
+    const column = { service_id: 'svc', column: 'Energy.Value' };
+    const link = { id: 'l1', device_id: 'd1', from: '2026-01-01T00:00:00Z', until: null, readings: [{ ...column, from_value: 5 }] };
+    const at = '2026-12-09T10:00:00.123Z';
+
+    it('ends and restarts the link on the same device with the old and the new reading', () => {
+        expect(counterResetSwap(link, column, at, 480, 12)).toEqual({
+            at, device_id: 'd1', until_values: [{ ...column, until_value: 480 }], readings: [{ ...column, from_value: 12 }],
+        });
+    });
+
+    it('keeps the factor of the ended link', () => {
+        expect(counterResetSwap({ ...link, factor: 40 }, column, at, 480, 12).factor).toBe(40);
+    });
+
+    it('sends no removal reading when the old one is unknown or the link has no reading of the column', () => {
+        expect(counterResetSwap(link, column, at, null, 12).until_values).toEqual([]);
+        expect(counterResetSwap({ ...link, readings: undefined }, column, at, 480, 12).until_values).toEqual([]);
+        expect(counterResetSwap(link, { service_id: 'other', column: 'x' }, at, 480, 12).until_values).toEqual([]);
     });
 });
