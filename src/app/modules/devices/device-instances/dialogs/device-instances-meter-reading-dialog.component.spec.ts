@@ -24,6 +24,8 @@ import { ThingModel } from '../../things/shared/things.model';
 import { ThingsService } from '../../things/shared/things.service';
 import { MatSnackBar } from '@angular/material/snack-bar';
 import { ExportDataService } from '../../../../widgets/shared/export-data.service';
+import { AuditService } from '../../../audit/shared/audit.service';
+import { AuditEntry, AuditEntryList } from '../../../audit/shared/audit.model';
 import { DeviceInstanceModel } from '../shared/device-instances.model';
 import { MeterReadingSetter } from '../shared/meter-reading-setters';
 import {
@@ -42,6 +44,9 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
     let dialogRef: Spy<MatDialogRef<DeviceInstancesMeterReadingDialogComponent>>;
     let things: Spy<ThingsService>;
     let snackBar: Spy<MatSnackBar>;
+    let audit: Spy<AuditService>;
+    let auditReadable: boolean;
+    let history: Observable<AuditEntryList | null>;
     let lastValue: { time: string | null; value: number | null };
     let fetch: () => Observable<unknown>;
 
@@ -66,6 +71,9 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
         things = createSpyFromClass(ThingsService);
         things.getThingsByDevices.and.returnValue(of([]));
         snackBar = createSpyFromClass(MatSnackBar);
+        audit = createSpyFromClass(AuditService);
+        audit.userHasReadAuthorization.and.returnValue(auditReadable);
+        audit.entries.and.callFake(() => history);
         commands.runCommands.and.returnValue(Array.isArray(responses) ? of(responses) : responses);
         exportData.getLastValuesTimescale.and.callFake(() => fetch() as never);
         TestBed.configureTestingModule({
@@ -76,6 +84,7 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
                 { provide: MatDialogRef, useValue: dialogRef },
                 { provide: ThingsService, useValue: things },
                 { provide: MatSnackBar, useValue: snackBar },
+                { provide: AuditService, useValue: audit },
                 { provide: MAT_DIALOG_DATA, useValue: { device, setters: options.setters ?? [setter] } },
             ],
         });
@@ -90,6 +99,8 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
     beforeEach(() => {
         lastValue = { time: '2026-12-01T10:00:00Z', value: 100 };
         fetch = () => of([lastValue]);
+        history = of({ entries: [], total: 0 });
+        auditReadable = true;
     });
 
     it('shows the current reading with its unit and reads it from the read service', fakeAsync(() => {
@@ -696,6 +707,113 @@ describe('DeviceInstancesMeterReadingDialogComponent', () => {
             expect(text()).toContain('The pulse factor may or may not have been set. Check the current pulse factor before trying again.');
             expect(buttons()).toContain('Check pulse factor');
             tick(CONFIRM_POLL_LIMIT_MS);
+        }));
+    });
+
+    describe('recent changes', () => {
+        const entry = {
+            id: 'e1',
+            time: '2026-12-09T08:00:00Z',
+            actor: { id: 'user-1', name: 'anna', type: 'user' },
+            action: 'command',
+            resource: { type: 'device', id: device.id },
+            previous: { service_id: 'urn:service:read', time: '2026-12-09T07:59:00Z', value: { energy: 1230.1 } },
+            current: null,
+            details: { input: 1234.5 },
+            result: { code: 200, message: '' },
+            cause: 'direct',
+        } as unknown as AuditEntry;
+
+        it('asks for the last five commands of this device', fakeAsync(() => {
+            create();
+
+            expect(audit.entries).toHaveBeenCalledOnceWith({ resource_type: ['device'], resource_id: device.id, action: ['command'], limit: 5, offset: 0 });
+            discardPeriodicTasks();
+        }));
+
+        it('shows the set value, the value before and the result of each command', fakeAsync(() => {
+            history = of({ entries: [entry], total: 1 });
+            create();
+            fixture.detectChanges();
+
+            expect(text()).toContain('Recent changes');
+            expect(text()).toContain('anna');
+            expect(text()).toContain('1234.5');
+            expect(text()).toContain('{"energy":1230.1}');
+            expect(text()).toContain('200');
+            discardPeriodicTasks();
+        }));
+
+        it('shows nothing and asks for nothing without read access to the audit log', fakeAsync(() => {
+            auditReadable = false;
+            create();
+            fixture.detectChanges();
+
+            expect(audit.entries).not.toHaveBeenCalled();
+            expect(text()).not.toContain('Recent changes');
+            discardPeriodicTasks();
+        }));
+
+        const older = { ...entry, id: 'old', time: '2000-01-01T00:00:00Z' } as AuditEntry;
+        const newer = { ...entry, id: 'new', time: '2999-01-01T00:00:00Z' } as AuditEntry;
+
+        it('reloads the history every 2 s after a command until an entry newer than the command shows up', fakeAsync(() => {
+            history = of({ entries: [older], total: 1 });
+            create();
+            audit.entries.calls.reset();
+            component.input.setValue('150');
+            component.submit();
+            expect(component.outcome).toBe('success');
+
+            tick(2000);
+            expect(audit.entries).toHaveBeenCalledTimes(1);
+
+            history = of({ entries: [newer, older], total: 2 });
+            tick(2000);
+            expect(audit.entries).toHaveBeenCalledTimes(2);
+            expect(component.history.length).toBe(2);
+
+            tick(10000);
+            expect(audit.entries).toHaveBeenCalledTimes(2);
+            discardPeriodicTasks();
+        }));
+
+        it('gives up after 60 s without a message', fakeAsync(() => {
+            history = of({ entries: [older], total: 1 });
+            create();
+            audit.entries.calls.reset();
+            component.input.setValue('150');
+            component.submit();
+
+            tick(60000);
+            expect(audit.entries).toHaveBeenCalledTimes(30);
+            tick(10000);
+            expect(audit.entries).toHaveBeenCalledTimes(30);
+            expect(text()).not.toContain('could not be loaded');
+            discardPeriodicTasks();
+        }));
+
+        it('stops reloading when the dialog is closed', fakeAsync(() => {
+            history = of({ entries: [older], total: 1 });
+            create();
+            audit.entries.calls.reset();
+            component.input.setValue('150');
+            component.submit();
+
+            fixture.destroy();
+            tick(10000);
+            expect(audit.entries).not.toHaveBeenCalled();
+            discardPeriodicTasks();
+        }));
+
+        it('says so when the history could not be loaded and keeps the dialog usable', fakeAsync(() => {
+            history = of(null);
+            create();
+            fixture.detectChanges();
+
+            expect(text()).toContain('The recent changes could not be loaded.');
+            expect(buttons()).toContain('Set reading');
+            discardPeriodicTasks();
         }));
     });
 });

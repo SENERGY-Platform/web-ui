@@ -16,6 +16,7 @@
 
 import { NgModule } from '@angular/core';
 import { adminGuard } from './core/guards/admin.guard';
+import { auditGuard } from './modules/audit/audit.guard';
 import { Observable, of } from 'rxjs';
 import {
   PreloadingStrategy,
@@ -111,6 +112,12 @@ const costsModule: Route = {
   loadChildren: () => import('./modules/cost/cost.module').then((m) => m.CostModule),
   data: { preload: true },
 };
+const auditModule: Route = {
+  matcher: startsWithMatcher('audit'),
+  canMatch: [auditGuard],
+  loadChildren: () => import('./modules/audit/audit.module').then((m) => m.AuditModule),
+  data: { preload: false },
+};
 const devModule: Route = {
   path: 'dev',
   loadChildren: () => import('./modules/api-doc/api-doc.module').then((m) => m.ApiDocModule),
@@ -142,6 +149,7 @@ const environmentsModule: Route = {
         costsModule,
         devModule,
         environmentsModule,
+        auditModule,
       ],
       {
         preloadingStrategy: SelectiveChunkPreloadStrategy,

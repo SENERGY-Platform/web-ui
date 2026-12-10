@@ -36,6 +36,8 @@ import { counterResetSwap, openMeterLinks } from '../../things/shared/things.mod
 import { ThingsService } from '../../things/shared/things.service';
 import { MeterReadingSetter } from '../shared/meter-reading-setters';
 import { ambiguousReadings, MAX_METER_READING, parseMeterReading } from '../shared/meter-reading-input';
+import { AuditService } from '../../../audit/shared/audit.service';
+import { actorLabel, AuditEntry, AuditQuery, commandInput, commandPrevious, resultLabel, valueLabel } from '../../../audit/shared/audit.model';
 
 export interface MeterReadingDialogData {
     device: DeviceInstanceModel;
@@ -48,6 +50,13 @@ export const CONFIRM_POLL_LIMIT_MS = 45000;
 
 /** The platform waits this long for the device; the dialog cannot be closed meanwhile. */
 const COMMAND_TIMEOUT_SECONDS = 25;
+
+/** Number of past commands of the device shown under the dialog. */
+export const HISTORY_LIMIT = 5;
+
+/** After a successful command the history is reloaded this often, for at most the limit, until the new entry shows up. */
+export const HISTORY_POLL_INTERVAL_MS = 2000;
+export const HISTORY_POLL_LIMIT = 30;
 
 /** Bounds of a pulse factor; anything else is taken for a typing error. */
 const MIN_PULSE_FACTOR = 1;
@@ -68,6 +77,7 @@ type Confirmation = 'waiting' | 'confirmed' | 'not-reported';
 type ReadingState = 'loading' | 'loaded' | 'failed';
 /** Whether the reset was recorded on the meter thing of the device: none when the device has no meter. */
 type Correction = 'none' | 'recording' | 'recorded' | 'failed';
+type HistoryState = 'hidden' | 'loading' | 'loaded' | 'failed';
 
 export const CORRECTION_FAILED_MESSAGE = 'The reading was set, but the correction could not be recorded on the meter. The consumption around the change may be wrong.';
 
@@ -91,6 +101,7 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
     private destroyRef = inject(DestroyRef);
     private thingsService = inject(ThingsService);
     private snackBar = inject(MatSnackBar);
+    private audit = inject(AuditService);
 
     readonly device = this.data.device;
     readonly setters = this.data.setters;
@@ -110,9 +121,13 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
     /** The reading of the selected setter; null while unknown and when the device has none. */
     current: Reading | null = null;
     readingState: ReadingState = 'loading';
+    /** The last commands that set a value on the device, newest first. */
+    history: AuditEntry[] = [];
+    historyState: HistoryState = 'hidden';
 
     private polling: Subscription | undefined;
     private loadingCurrent: Subscription | undefined;
+    private historyPolling: Subscription | undefined;
 
     get setter(): MeterReadingSetter {
         return this.setters[this.setterIndex];
@@ -159,6 +174,23 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
 
     ngOnInit(): void {
         this.loadCurrent();
+        this.loadHistory();
+    }
+
+    historyActor(entry: AuditEntry): string {
+        return actorLabel(entry.actor);
+    }
+
+    historyValue(entry: AuditEntry): string {
+        return valueLabel(commandInput(entry));
+    }
+
+    historyPrevious(entry: AuditEntry): string {
+        return valueLabel(commandPrevious(entry));
+    }
+
+    historyResult(entry: AuditEntry): string {
+        return resultLabel(entry.result);
     }
 
     /** A command in flight cannot be recalled, so the dialog stays open until the answer is in. */
@@ -277,6 +309,7 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
                 this.confirmation = 'waiting';
                 this.confirm$(value, before);
                 this.recordOnMeter(value, before, at);
+                this.followHistory(at);
             } else if (responses.length === 0) {
                 // the service answers [] for any HTTP failure, including a lost response
                 this.outcome = 'unconfirmed';
@@ -351,6 +384,54 @@ export class DeviceInstancesMeterReadingDialogComponent implements OnInit {
                 }
             },
         });
+    }
+
+    /** Hidden for users without read access to the audit log, who are not asked for it. */
+    private historyQuery(): AuditQuery {
+        return { resource_type: ['device'], resource_id: this.device.id, action: ['command'], limit: HISTORY_LIMIT, offset: 0 };
+    }
+
+    /**
+     * Reloads the history until an entry newer than the command shows up, then stops. Gives up after the poll limit without a
+     * message, and stops when the dialog closes.
+     */
+    private followHistory(since: string): void {
+        if (this.historyState === 'hidden') {
+            return;
+        }
+        this.historyPolling?.unsubscribe();
+        this.historyPolling = interval(HISTORY_POLL_INTERVAL_MS).pipe(
+            take(HISTORY_POLL_LIMIT),
+            switchMap(() => this.audit.entries(this.historyQuery())),
+            takeUntilDestroyed(this.destroyRef),
+        ).subscribe(list => {
+            if (list === null) {
+                return;
+            }
+            this.history = list.entries;
+            this.historyState = 'loaded';
+            if (list.entries.some(e => Date.parse(e.time) > Date.parse(since))) {
+                this.historyPolling?.unsubscribe();
+            }
+        });
+    }
+
+    private loadHistory(): void {
+        if (!this.audit.userHasReadAuthorization()) {
+            this.historyState = 'hidden';
+            return;
+        }
+        this.historyState = 'loading';
+        this.audit.entries(this.historyQuery())
+            .pipe(takeUntilDestroyed(this.destroyRef))
+            .subscribe(list => {
+                if (list === null) {
+                    this.historyState = 'failed';
+                    return;
+                }
+                this.history = list.entries;
+                this.historyState = 'loaded';
+            });
     }
 
     private loadCurrent(): void {

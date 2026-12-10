@@ -77,6 +77,9 @@ export const environment = {
     waitingRoomUrl: 'http://localhost',
     waitingRoomWsUrl: '',
     deviceCommandUrl: 'http://localhost',
+    auditLogUrl: 'http://localhost',
+    /* live entries of the audit log; an own ingress past Kong, which cannot pass a browser WebSocket */
+    auditLogWsUrl: '',
     /** Semantic Keys **/
     timeStampCharacteristicId: 'urn:infai:ses:characteristic:xxxxxx-xxxx-xxxxx-xxxx',
     timeStampCharacteristicUnixSecondsId: 'urn:infai:ses:characteristic:xxxxxx-xxxx-xxxxx-xxxx',

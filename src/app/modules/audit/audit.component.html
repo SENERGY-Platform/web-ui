@@ -1,0 +1,133 @@
+<!--
+  ~ Copyright 2026 InfAI (CC SES)
+  ~
+  ~ Licensed under the Apache License, Version 2.0 (the "License");
+  ~ you may not use this file except in compliance with the License.
+  ~ You may obtain a copy of the License at
+  ~
+  ~     http://www.apache.org/licenses/LICENSE-2.0
+  ~
+  ~ Unless required by applicable law or agreed to in writing, software
+  ~ distributed under the License is distributed on an "AS IS" BASIS,
+  ~ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  ~ See the License for the specific language governing permissions and
+  ~ limitations under the License.
+  -->
+
+<div class="filters" [formGroup]="filters">
+  <mat-form-field class="resource-type">
+    <mat-label>Resource type</mat-label>
+    <mat-select formControlName="resourceTypes" multiple>
+      @for (type of resourceTypes; track type) {
+        <mat-option [value]="type">{{type}}</mat-option>
+      }
+    </mat-select>
+  </mat-form-field>
+
+  <mat-form-field class="action">
+    <mat-label>Action</mat-label>
+    <mat-select formControlName="actions" multiple>
+      @for (action of actions; track action) {
+        <mat-option [value]="action">{{actionLabels[action]}}</mat-option>
+      }
+    </mat-select>
+  </mat-form-field>
+
+  <mat-form-field class="resource-id">
+    <mat-label>Resource ID</mat-label>
+    <input matInput type="text" autocomplete="off" formControlName="resourceId">
+  </mat-form-field>
+
+  <mat-form-field class="actor">
+    <mat-label>User</mat-label>
+    <mat-select formControlName="actor">
+      <mat-option value="">All users</mat-option>
+      <mat-option [value]="actorMe">Me</mat-option>
+      @for (actor of actors; track actor.id) {
+        <mat-option [value]="actor.id">{{actor.name || actor.id}}</mat-option>
+      }
+    </mat-select>
+  </mat-form-field>
+
+  <mat-slide-toggle class="live" [checked]="live" (change)="setLive($event.checked)">Live updates</mat-slide-toggle>
+</div>
+
+@switch (state) {
+  @case ('loading') {
+    <p class="muted">Loading ...</p>
+  }
+  @case ('failed') {
+    <p class="warning">The audit log could not be loaded.</p>
+  }
+  @default {
+    @if (truncated) {
+      <p class="muted">Truncated, too many entries</p>
+    }
+    @if (entries.length === 0) {
+      <p class="muted">No entries match the filter.</p>
+    } @else {
+      <table class="entries">
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>User</th>
+            <th>Action</th>
+            <th>Resource</th>
+            <th>Value</th>
+            <th>Result</th>
+            <th><span class="visually-hidden">Details</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (entry of entries; track entry.id) {
+            <tr>
+              <td>{{entry.time | date:'dd.MM.yyyy - HH:mm:ss'}}</td>
+              <td>{{actorName(entry)}}</td>
+              <td>{{actionLabels[entry.action] ?? entry.action}}</td>
+              <td>
+                <span class="muted">{{entry.resource.type}}</span>
+                @if (resourceLink(entry); as link) {
+                  <a [routerLink]="link">{{resourceName(entry)}}</a>
+                } @else {
+                  {{resourceName(entry)}}
+                }
+              </td>
+              <td>
+                @if (entry.action === 'command') {
+                  <span>Set: {{commandValue(entry)}}</span>
+                  <span class="muted">Before: {{commandPreviousValue(entry)}}</span>
+                } @else {
+                  -
+                }
+              </td>
+              <td>{{resultText(entry)}}</td>
+              <td>
+                <button matButton type="button" (click)="toggleExpanded(entry.id)" [attr.aria-expanded]="expanded.has(entry.id)">
+                  {{expanded.has(entry.id) ? 'Hide' : 'Show'}}
+                </button>
+              </td>
+            </tr>
+            @if (expanded.has(entry.id)) {
+              <tr class="details">
+                <td colspan="7">
+                  <div class="comparison">
+                    <div>
+                      <span class="muted">Before</span>
+                      <pre>{{json(entry.previous)}}</pre>
+                    </div>
+                    <div>
+                      <span class="muted">After</span>
+                      <pre>{{json(entry.current)}}</pre>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            }
+          }
+        </tbody>
+      </table>
+    }
+    <mat-paginator [length]="total" [pageIndex]="pageIndex" [pageSize]="pageSize" [pageSizeOptions]="pageSizeOptions"
+      showFirstLastButtons (page)="onPage($event)"></mat-paginator>
+  }
+}

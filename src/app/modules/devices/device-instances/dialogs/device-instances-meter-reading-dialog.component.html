@@ -132,6 +132,48 @@
       }
     }
   }
+
+  @if (historyState !== 'hidden') {
+    <section class="history">
+      <h3>Recent changes</h3>
+      @switch (historyState) {
+        @case ('loading') {
+          <p class="muted">Loading ...</p>
+        }
+        @case ('failed') {
+          <p class="warning">The recent changes could not be loaded.</p>
+        }
+        @default {
+          @if (history.length === 0) {
+            <p class="muted">No changes recorded yet.</p>
+          } @else {
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>User</th>
+                  <th>Set</th>
+                  <th>Before</th>
+                  <th>Result</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (entry of history; track entry.id) {
+                  <tr>
+                    <td>{{entry.time | date:'dd.MM.yyyy - HH:mm:ss'}}</td>
+                    <td>{{historyActor(entry)}}</td>
+                    <td>{{historyValue(entry)}}</td>
+                    <td>{{historyPrevious(entry)}}</td>
+                    <td>{{historyResult(entry)}}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          }
+        }
+      }
+    </section>
+  }
 </mat-dialog-content>
 
 <mat-dialog-actions align="end">

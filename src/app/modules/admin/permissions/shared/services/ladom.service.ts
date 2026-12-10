@@ -174,6 +174,8 @@ export class LadonService {
 
             environment.lorawanConnectorUrl + '/gateways',
 
+            environment.auditLogUrl,
+
             environment.mosesUrl + '/environments',
             environment.mosesUrl + '/datasets',
 

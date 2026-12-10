@@ -54,6 +54,7 @@ import { LadonService } from '../../../../modules/admin/permissions/shared/servi
 import { CertificatesService } from 'src/app/modules/credentials/certificates/shared/certificates.service';
 import { ContentReviewService } from 'src/app/modules/smart-services/requests/shared/content-review.service';
 import { EnvironmentsService } from 'src/app/modules/environments/shared/environments.service';
+import { AuditService } from 'src/app/modules/audit/shared/audit.service';
 
 @Injectable({
     providedIn: 'root',
@@ -91,6 +92,7 @@ export class SidenavService implements OnDestroy {
     private certificatesService = inject(CertificatesService);
     private environmentsService = inject(EnvironmentsService);
     private contentReviewService = inject(ContentReviewService);
+    private auditService = inject(AuditService);
 
     @Output() toggleChanged: EventEmitter<boolean> = new EventEmitter();
     @Output() sectionChanged: EventEmitter<string> = new EventEmitter();
@@ -252,6 +254,9 @@ export class SidenavService implements OnDestroy {
 
         if (this.waitingRoomService.userHasReadAuthorization()) {
             sections.push(this.setupWaitingRoom());
+        }
+        if (this.auditService.userHasReadAuthorization()) {
+            sections.push(new SidenavPageModel('Audit', 'link', 'history', '/audit/entries'));
         }
         return new SidenavSectionModel('Device Management', 'toggle', 'devices', '/devices', sections);
     }

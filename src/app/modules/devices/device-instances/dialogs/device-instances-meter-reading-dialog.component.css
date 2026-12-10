@@ -45,3 +45,24 @@
     flex-wrap: wrap;
     gap: 8px;
 }
+
+.history {
+    margin-top: 16px;
+}
+
+.history h3 {
+    margin: 0 0 8px;
+    font-size: var(--app-text-md);
+    font-weight: 500;
+}
+
+.history table {
+    width: 100%;
+    border-collapse: collapse;
+}
+
+.history th,
+.history td {
+    padding: 4px 8px;
+    text-align: left;
+}
