@@ -310,7 +310,7 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
         this.exportDataService.getTimescaleDataAvailability(this.device.id).subscribe(availability => {
             this.availability = availability;
         });
-        if (this.userCanLoadConnectionHistory) {
+        if (this.userCanLoadConnectionHistory && this.connectionMonitored) {
             this.deviceInstancesService.getDeviceHistoryV2({ id: this.device.id, range: '168h' }).subscribe(history => {
                 this.connectionHistoryLoaded = true;
                 this.connectionHistory = [[[]]];
@@ -486,6 +486,11 @@ export class DeviceInstancesServiceDialogComponent implements OnInit, OnDestroy 
     /** Closes with 'edit'; whoever opened the dialog opens the edit dialog. */
     edit(): void {
         this.dialogRef.close('edit');
+    }
+
+    /** An empty state means the connection log has never had one for the device, and asking for its history fails. */
+    get connectionMonitored(): boolean {
+        return this.device.connection_state !== '';
     }
 
     get hasConnectionHistory(): boolean {

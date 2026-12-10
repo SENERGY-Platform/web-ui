@@ -77,6 +77,7 @@ export class DevicesStateEditDialogComponent implements OnInit {
             name: ['', Validators.required],
             location: [''],
             filter_inactive: [false],
+            filter_unmonitored: [false],
         });
         this.getWidgetData();
         this.onChanges();
@@ -105,7 +106,8 @@ export class DevicesStateEditDialogComponent implements OnInit {
             this.formGroup.patchValue({
                 name: this.widget.name,
                 location: this.widget.properties.deviceState?.location,
-                filter_inactive: this.widget.properties.deviceState?.filter_inactive
+                filter_inactive: this.widget.properties.deviceState?.filter_inactive,
+                filter_unmonitored: this.widget.properties.deviceState?.filter_unmonitored === true,
             });
         });
     }

@@ -59,6 +59,13 @@ describe('DevicesStateComponent', () => {
         expect(rows().map((row) => textOf(row, '.count'))).toEqual(['15/20', '5/20', '0/20']);
     });
 
+    it('leaves out the Unknown row when unmonitored devices are filtered', () => {
+        fixture.componentInstance.widget = { properties: { deviceState: { filter_inactive: false, filter_unmonitored: true } } } as WidgetModel;
+        fixture.detectChanges();
+
+        expect(rows().map((row) => textOf(row, '.label'))).toEqual(['Online', 'Offline']);
+    });
+
     // Every row opens the device list on its connection state; the rows were clickable divs before.
     it('opens the device list on the state of the clicked row', () => {
         rows()[1].click();

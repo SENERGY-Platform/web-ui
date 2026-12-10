@@ -187,7 +187,9 @@
     <section class="block">
       <h3>Connection history <span class="hint">last 7 days</span></h3>
       <div class="history" #historyBox>
-        @if (hasConnectionHistory) {
+        @if (!connectionMonitored) {
+          <p class="muted">The connection of this device is not monitored.</p>
+        } @else if (hasConnectionHistory) {
           <timeline-chart [data]="connectionHistory" [vAxes]="timelineAxes" [width]="historyWidth / 0.9" [height]="historyHeight"></timeline-chart>
         } @else if (connectionHistoryLoaded) {
           <p class="muted">No connection changes recorded in the last 7 days.</p>

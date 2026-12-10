@@ -65,7 +65,8 @@ export class DevicesStateService {
                         }
                         devicesStatus.count++;
                  });
-                 if (logStates.length === 0) {
+                 // No state at all means the connection is not monitored, for instance a meter known only from documents.
+                 if (logStates.length === 0 && !properties?.deviceState?.filter_unmonitored) {
                      devicesStatus.unknown++;
                      devicesStatus.count++;
                  }

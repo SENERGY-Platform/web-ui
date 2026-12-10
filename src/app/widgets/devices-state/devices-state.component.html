@@ -30,11 +30,13 @@
           <span class="label">Offline</span>
           <span class="count">{{devicesStatus.disconnected}}<span class="total">/{{devicesStatus.count}}</span></span>
         </button>
-        <button type="button" class="state" (click)="showUnknownDevices()">
-          <span class="badge unknown"><mat-icon>help_outline</mat-icon></span>
-          <span class="label">Unknown</span>
-          <span class="count">{{devicesStatus.unknown}}<span class="total">/{{devicesStatus.count}}</span></span>
-        </button>
+        @if (!widget.properties?.deviceState?.filter_unmonitored) {
+          <button type="button" class="state" (click)="showUnknownDevices()">
+            <span class="badge unknown"><mat-icon>help_outline</mat-icon></span>
+            <span class="label">Unknown</span>
+            <span class="count">{{devicesStatus.unknown}}<span class="total">/{{devicesStatus.count}}</span></span>
+          </button>
+        }
       </div>
     }
   </mat-card-content>

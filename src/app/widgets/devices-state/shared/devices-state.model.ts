@@ -27,5 +27,7 @@ export interface DevicesStatePropertiesModel {
     deviceState?: {
         location?: Partial<LocationModel>;
         filter_inactive: boolean;
+        /** Leaves out devices the connection log has no state for, so the Unknown row is not shown. */
+        filter_unmonitored?: boolean;
     }
 }

@@ -144,6 +144,14 @@ describe('DeviceInstancesServiceDialogComponent', () => {
         expect(instances.getDeviceHistoryV2).not.toHaveBeenCalled();
     });
 
+    it('does not ask for the history of a device without connection state, and says why', () => {
+        device.connection_state = '';
+        create();
+
+        expect(instances.getDeviceHistoryV2).not.toHaveBeenCalled();
+        expect(fixture.nativeElement.textContent).toContain('The connection of this device is not monitored.');
+    });
+
     it('requests the last values again on refresh with the same elements', () => {
         create();
         component.refresh();
