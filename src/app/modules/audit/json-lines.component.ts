@@ -20,7 +20,7 @@ import { JsonLine } from './shared/json-view';
 /** JSON lines with syntax highlighting; removed and added lines are marked in the gutter and by background. */
 @Component({
     selector: 'senergy-json-lines',
-    template: `<pre class="json">@for (line of lines(); track $index) {<span class="line" [class]="line.kind">@for (token of line.tokens; track $index) {<span [class]="token.kind">{{ token.text }}</span>}</span>}</pre>`,
+    template: '<pre class="json">@for (line of lines(); track $index) {<span class="line" [class]="line.kind">@for (token of line.tokens; track $index) {<span [class]="token.kind">{{ token.text }}</span>}</span>}</pre>',
     styles: `
         :host { display: block; min-width: 0; }
         .json {

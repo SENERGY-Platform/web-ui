@@ -22,7 +22,7 @@ import { JsonLinesComponent } from './json-lines.component';
 /** The state an audit entry left behind, with each difference to the state before at the place it occurs. */
 @Component({
     selector: 'senergy-audit-details',
-    template: `<senergy-json-lines [lines]="lines()"></senergy-json-lines>`,
+    template: '<senergy-json-lines [lines]="lines()"></senergy-json-lines>',
     styles: `
         :host {
             display: block;
