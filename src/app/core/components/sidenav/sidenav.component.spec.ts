@@ -86,4 +86,14 @@ describe('SidenavComponent.isPageActive', () => {
         expect(component.isPageActive(environmentsPage, section)).toBe(true);
         expect(component.isPageActive(datasetsPage, section)).toBe(false);
     });
+
+    it('expands the section holding the page even when the url starts with another segment', () => {
+        const audit = new SidenavPageModel('Audit', 'link', 'icon', '/audit/entries');
+        const devices = new SidenavPageModel('Devices', 'link', 'icon', '/devices/deviceinstances');
+        component.sections = [new SidenavSectionModel('Device Management', 'toggle', 'icon', '/devices', [devices, audit])];
+
+        expect(component.sectionStateFor('/audit/entries')).toBe('/devices');
+        expect(component.sectionStateFor('/metadata/functions')).toBe('/metadata');
+        expect(component.sectionStateFor('/')).toBeNull();
+    });
 });

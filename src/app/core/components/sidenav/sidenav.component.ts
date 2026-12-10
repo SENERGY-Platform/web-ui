@@ -132,6 +132,15 @@ export class SidenavComponent implements OnInit, AfterViewInit {
         this.sidenav.openedChange.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(o => this.sidenavService.toggle(o));
     }
 
+    /** The section to expand for a url: the one holding a matching page, since a page may live under another section
+     *  than its first path segment names (/audit/entries under /devices), else the section of that segment. */
+    sectionStateFor(url: string): string | null {
+        this.currentUrl = url;
+        const owner = this.sections.find((section) => section.pages?.some((page) => this.matchesPage(page)));
+        const segment = url.split('/').filter((part) => part.length > 0)[0];
+        return owner ? owner.state : segment ? '/' + segment : null;
+    }
+
     private showOrHideSidenav(): void {
         this.responsiveService.observeMqAlias().pipe(takeUntilDestroyed(this.destroyRef)).subscribe((mqAlias) => {
             if (mqAlias === 'sm' || mqAlias === 'xs') {
@@ -162,8 +171,7 @@ export class SidenavComponent implements OnInit, AfterViewInit {
             )
             .subscribe((url: string) => {
                 this.currentUrl = url;
-                const activeSection = url.split('/').filter((segment) => segment.length > 0)[0];
-                this.openSection = activeSection ? '/' + activeSection : null;
+                this.openSection = this.sectionStateFor(url);
             });
     }
 }
