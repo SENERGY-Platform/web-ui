@@ -160,3 +160,30 @@ export function resultLabel(result?: AuditResult): string {
     }
     return result.message ? `${result.code}: ${result.message}` : String(result.code);
 }
+
+/** Resource type as a word in a sentence, e.g. device group. */
+export function resourceTypeLabel(type: string): string {
+    return type === 'meter-extractor-job' ? 'document job' : type.replace(/-/g, ' ');
+}
+
+/** A recorded value as plain text; an object with a single field, such as {"energy": 1230.1}, shows that field's value. */
+export function plainValue(value: unknown): string {
+    if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
+        const values = Object.values(value);
+        if (values.length === 1 && typeof values[0] !== 'object') {
+            return String(values[0]);
+        }
+    }
+    return valueLabel(value);
+}
+
+/** Top-level fields whose value differs between the state before and after a change, in the order of the newer state. */
+export function changedFields(entry: AuditEntry): string[] {
+    if (!entry.previous || !entry.current) {
+        return [];
+    }
+    const before = entry.previous;
+    const after = entry.current;
+    const keys = [...Object.keys(after), ...Object.keys(before).filter((key) => !(key in after))];
+    return keys.filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]));
+}

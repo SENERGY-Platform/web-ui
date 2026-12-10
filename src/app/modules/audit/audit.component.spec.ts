@@ -19,7 +19,7 @@ import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { provideRouter } from '@angular/router';
 import { createSpyFromClass, Spy } from 'jasmine-auto-spies';
 import { Observable, of, Subject } from 'rxjs';
-import { AuditComponent } from './audit.component';
+import { AuditComponent, groupByDay } from './audit.component';
 import { AuditService } from './shared/audit.service';
 import { AuditEntry, AuditEntryList } from './shared/audit.model';
 
@@ -67,22 +67,61 @@ describe('AuditComponent', () => {
         answer = of({ entries: [command('e1', 1234.5)], total: 1 });
     });
 
-    it('loads the first page of 25 entries and shows them with the value and the value before', fakeAsync(() => {
+    it('loads the newest 25 entries and tells a meter reading as a sentence with the value before and after', fakeAsync(() => {
         create();
         tick();
         fixture.detectChanges();
 
         expect(audit.entries).toHaveBeenCalledWith({ resource_type: [], resource_id: '', actor: [], action: [], limit: 25, offset: 0 });
-        expect(text()).toContain('anna');
-        expect(text()).toContain('Set: 1234.5');
-        expect(text()).toContain('Before: {"energy":1230.1}');
+        expect(text()).toContain('anna set the meter reading of');
+        expect(text()).toContain('1230.1');
+        expect(text()).toContain('1234.5');
+        expect(text()).toContain('Accepted');
     }));
 
-    it('asks the next page with its offset when the page changes', fakeAsync(() => {
+    it('loads earlier entries below the ones shown, from the count already loaded', fakeAsync(() => {
+        answer = of({ entries: [command('e1', 1)], total: 80 });
         create();
-        component.onPage({ pageIndex: 2, pageSize: 25, length: 80 });
+        fixture.detectChanges();
+        expect(text()).toContain('Loading earlier changes');
 
-        expect(audit.entries).toHaveBeenCalledWith({ resource_type: [], resource_id: '', actor: [], action: [], limit: 25, offset: 50 });
+        answer = of({ entries: [command('e1', 1), command('e0', 2)], total: 80 });
+        component.loadEarlier();
+
+        expect(audit.entries).toHaveBeenCalledWith({ resource_type: [], resource_id: '', actor: [], action: [], limit: 25, offset: 1 });
+        expect(component.entries.map((e) => e.id)).toEqual(['e1', 'e0']);
+    }));
+
+    it('offers a retry when loading earlier entries fails', fakeAsync(() => {
+        answer = of({ entries: [command('e1', 1)], total: 80 });
+        create();
+        fixture.detectChanges();
+
+        answer = of(null);
+        component.loadEarlier();
+        fixture.detectChanges();
+
+        expect(text()).toContain('Earlier changes could not be loaded.');
+        expect(text()).toContain('Try again');
+    }));
+
+    it('shows a single changed value under the sentence without opening the details', fakeAsync(() => {
+        const rename = {
+            ...command('e2', 0),
+            action: 'update',
+            previous: { id: 'urn:device:1', name: 'old' },
+            current: { id: 'urn:device:1', name: 'new' },
+            details: {},
+        } as unknown as AuditEntry;
+        answer = of({ entries: [rename], total: 1 });
+        create();
+        fixture.detectChanges();
+
+        const inline = (fixture.nativeElement as HTMLElement).querySelector('.inline-change')?.textContent ?? '';
+        expect(inline).toContain('name: "old"');
+        expect(inline).toContain('name: "new"');
+        expect(text()).not.toContain('was old');
+        expect(component.expanded.size).toBe(0);
     }));
 
     it('says that the total is a lower bound when the server truncated the scan', fakeAsync(() => {
@@ -101,9 +140,21 @@ describe('AuditComponent', () => {
         expect(text()).toContain('The audit log could not be loaded.');
     }));
 
-    it('opens the live feed with the current filter and puts a new entry at the top of the first page', fakeAsync(() => {
+    it('follows new entries live from the start and stops when paused', fakeAsync(() => {
         create();
-        component.setLive(true);
+        fixture.detectChanges();
+        expect(component.live).toBeTrue();
+        expect(audit.watch).toHaveBeenCalledTimes(1);
+        expect(text()).toContain('Following new changes live');
+
+        component.setLive(false);
+        fixture.detectChanges();
+        expect(live.observed).toBeFalse();
+        expect(text()).toContain('Follow live');
+    }));
+
+    it('opens the live feed with the current filter and puts a new entry at the top', fakeAsync(() => {
+        create();
 
         expect(audit.watch).toHaveBeenCalledWith({ resource_type: [], resource_id: '', actor: [], action: [] });
         live.next(command('e2', 99));
@@ -114,13 +165,33 @@ describe('AuditComponent', () => {
         expect(component.entries.length).toBe(2);
     }));
 
-    it('leaves the table as it is on pages other than the first', fakeAsync(() => {
-        create();
-        component.setLive(true);
-        component.onPage({ pageIndex: 1, pageSize: 25, length: 80 });
+    it('groups entries by local day and names today and yesterday', () => {
+        const at = (id: string, time: Date) => ({ ...command(id, 1), time: time.toISOString() }) as AuditEntry;
+        const now = new Date(2026, 11, 10, 12, 0);
+        const days = groupByDay(
+            [at('a', new Date(2026, 11, 10, 11, 0)), at('b', new Date(2026, 11, 10, 9, 0)), at('c', new Date(2026, 11, 9, 18, 0)), at('d', new Date(2026, 11, 1, 8, 0))],
+            now,
+        );
 
-        live.next(command('e2', 99));
-        expect(component.entries.map((e) => e.id)).toEqual(['e1']);
+        expect(days.map((d) => d.relative)).toEqual(['Today', 'Yesterday', '']);
+        expect(days.map((d) => d.entries.map((e) => e.id))).toEqual([['a', 'b'], ['c'], ['d']]);
+    });
+
+    it('sets the whole filter from a shortcut and marks the shortcut that matches the filter', fakeAsync(() => {
+        create();
+        component.setQuick('readings');
+        tick(300);
+
+        expect(audit.entries.calls.mostRecent().args[0]).toEqual({ resource_type: [], resource_id: '', actor: [], action: ['command'], limit: 25, offset: 0 });
+        expect(component.quick).toBe('readings');
+
+        component.filters.controls.resourceId.setValue('urn:device:1');
+        expect(component.quick).toBeNull();
+
+        component.setQuick('mine');
+        tick(300);
+        expect(audit.entries.calls.mostRecent().args[0]).toEqual({ resource_type: [], resource_id: '', actor: ['me'], action: [], limit: 25, offset: 0 });
+        expect(component.quick).toBe('mine');
     }));
 
     it('keeps the switch on after a lost connection and reconnects in the background, waiting 2 s and then doubling up to 30 s', fakeAsync(() => {
