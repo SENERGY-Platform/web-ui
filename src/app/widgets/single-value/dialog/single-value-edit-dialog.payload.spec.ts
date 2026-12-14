@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { config, of } from 'rxjs';
 import { SingleValueEditDialogComponent } from './single-value-edit-dialog.component';
 import { WidgetModel } from '../../../modules/dashboard/shared/dashboard-widget.model';
@@ -27,6 +27,7 @@ import { configureSingleValueDialogTestBed, CONCEPT, DEVICE_GROUP, DEVICE_TYPE, 
  */
 describe('SingleValueEditDialogComponent saved widget', () => {
     let component: SingleValueEditDialogComponent;
+    let fixture: ComponentFixture<SingleValueEditDialogComponent>;
     let spies: SingleValueDialogSpies;
 
     /** Display, timestamp and highlighting settings every source type can carry. */
@@ -83,7 +84,7 @@ describe('SingleValueEditDialogComponent saved widget', () => {
     function open(properties: object): void {
         const widget = { id: 'widgetId-1', name: 'Stored value', type: 'single_value', properties: structuredClone(properties) } as unknown as WidgetModel;
         spies.dashboard.getWidget.and.returnValue(of(widget));
-        const fixture = TestBed.createComponent(SingleValueEditDialogComponent);
+        fixture = TestBed.createComponent(SingleValueEditDialogComponent);
         component = fixture.componentInstance;
         fixture.detectChanges();
     }
@@ -214,19 +215,79 @@ describe('SingleValueEditDialogComponent saved widget', () => {
         }));
     });
 
-    it('keeps the export of the old source when the source type is switched, but not its value', () => {
+    /** The data source fields; after a switch of the source type only those of the new source may be sent. */
+    const sourceFields = ['measurement', 'vAxis', 'vAxisLabel', 'device', 'service', 'deviceGroupId', 'deviceGroupCriteria', 'deviceGroupAggregation', 'targetCharacteristic'];
+    function sourceFieldsOf(body: Record<string, unknown>): string[] {
+        return sourceFields.filter((field) => field in body);
+    }
+
+    it('drops the export and its value when the source type is switched to a device', () => {
         open(exportProperties);
 
         component.form.patchValue({ sourceType: 'device' });
         component.form.patchValue({ device: DEVICES[0] });
+        component.form.patchValue({ service: component.services[0] });
+        component.form.patchValue({ vAxis: component.paths[0] as never });
         component.save();
 
-        expect(sent()).toEqual(jasmine.objectContaining({
+        const body = sent();
+        expect(sourceFieldsOf(body)).toEqual(['vAxis', 'device', 'service']);
+        expect(body).toEqual(jasmine.objectContaining({
             sourceType: 'device',
-            measurement: JSON.parse(JSON.stringify(exportProperties.measurement)),
             device: JSON.parse(JSON.stringify(DEVICES[0])),
+            service: JSON.parse(JSON.stringify(DEVICE_TYPE.services[0])),
+            vAxis: { Name: 'value.power' },
         }));
-        expect('vAxis' in sent()).toBeFalse();
+    });
+
+    // SNRGY-3331: device, service and value path stayed, and the widget query failed at the timescale-wrapper with 400
+    it('drops device, service and value path when the source type is switched to a device group', () => {
+        open(deviceProperties);
+
+        component.form.patchValue({ sourceType: 'deviceGroup' });
+        // renders the device group select, whose first page makes the criteria of the groups known
+        fixture.detectChanges();
+        expect(component.services).toEqual([]);
+        expect(component.paths).toEqual([]);
+        expect(component.form.get('deviceGroupAggregation')?.value).toBe(SingleValueAggregations.Latest);
+        component.form.patchValue({ deviceGroupId: 'group-1' });
+        component.form.patchValue({ deviceGroupCriteria: component.getCriteria()[0] });
+        component.form.patchValue({ vAxisLabel: 'kW' });
+        component.save();
+
+        const body = sent();
+        expect(sourceFieldsOf(body)).toEqual(['vAxisLabel', 'deviceGroupId', 'deviceGroupCriteria', 'deviceGroupAggregation', 'targetCharacteristic']);
+        expect(body).toEqual(jasmine.objectContaining({
+            sourceType: 'deviceGroup',
+            deviceGroupId: 'group-1',
+            deviceGroupCriteria: DEVICE_GROUP.criteria?.[0],
+            deviceGroupAggregation: 'latest',
+            vAxisLabel: 'kW',
+            targetCharacteristic: 'char-kw',
+        }));
+    });
+
+    it('drops the device group, its criteria, unit and aggregation when the source type is switched to a device', () => {
+        open(groupProperties);
+
+        component.form.patchValue({ sourceType: 'device' });
+        expect(component.concept).toBeNull();
+        component.form.patchValue({ device: DEVICES[1] });
+        component.save();
+
+        const body = sent();
+        expect(sourceFieldsOf(body)).toEqual(['device']);
+        expect(body['sourceType']).toBe('device');
+    });
+
+    it('keeps the display settings when the source type is switched', () => {
+        open(deviceProperties);
+
+        component.form.patchValue({ sourceType: 'export' });
+        component.save();
+
+        const { vAxisLabel: _label, ...kept } = display;
+        expect(sent()).toEqual({ ...JSON.parse(JSON.stringify(kept)), sourceType: 'export' });
     });
 
     it('drops the format of a String value and sends no format', () => {

@@ -16,12 +16,13 @@
 
 import { TestBed } from '@angular/core/testing';
 import { MatDialog, MatDialogConfig } from '@angular/material/dialog';
-import { Subject } from 'rxjs';
-import { createSpyFromClass } from 'jasmine-auto-spies';
+import { of, Subject } from 'rxjs';
+import { createSpyFromClass, Spy } from 'jasmine-auto-spies';
 import { SingleValueService } from './single-value.service';
 import { DashboardService } from '../../../modules/dashboard/shared/dashboard.service';
 import { ErrorHandlerService } from '../../../core/services/error-handler.service';
 import { ExportDataService } from '../../shared/export-data.service';
+import { WidgetModel } from '../../../modules/dashboard/shared/dashboard-widget.model';
 
 describe('SingleValueService edit dialog', () => {
     let open: jasmine.Spy;
@@ -53,5 +54,62 @@ describe('SingleValueService edit dialog', () => {
         service.openEditDialog('d', 'w', true, false);
 
         expect(config().width).toBe('600px');
+    });
+});
+
+/** The query the widget sends to the timescale-wrapper, which rejects mixed sources with 400. */
+describe('SingleValueService query', () => {
+    let exportData: Spy<ExportDataService>;
+    let service: SingleValueService;
+
+    const criteria = { interaction: '', function_id: 'function-1', aspect_id: 'aspect-1', device_class_id: 'class-1' };
+    /** The fields of all three source types, as a widget saved before SNRGY-3331 could carry them. */
+    const stale = {
+        measurement: { id: 'export-1', name: 'Power meter', values: [], exportDatabaseId: 'db-1' },
+        vAxis: { Name: 'value.power' },
+        device: { id: 'device-1' },
+        service: { id: 'service-1' },
+        deviceGroupId: 'group-1',
+        deviceGroupCriteria: criteria,
+        targetCharacteristic: 'char-kw',
+    };
+
+    beforeEach(() => {
+        exportData = createSpyFromClass(ExportDataService);
+        exportData.queryTimescaleV2.and.returnValue(of([]));
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: MatDialog, useValue: { open: jasmine.createSpy('open') } },
+                { provide: DashboardService, useValue: createSpyFromClass(DashboardService) },
+                { provide: ErrorHandlerService, useValue: createSpyFromClass(ErrorHandlerService) },
+                { provide: ExportDataService, useValue: exportData },
+            ],
+        });
+        service = TestBed.inject(SingleValueService);
+    });
+
+    function query(properties: object): unknown {
+        service.getValues({ id: 'w', properties } as unknown as WidgetModel).subscribe();
+        expect(exportData.queryTimescaleV2.calls.count()).toBe(1);
+        return JSON.parse(JSON.stringify(exportData.queryTimescaleV2.calls.mostRecent().args[0]));
+    }
+
+    it('sends only the device group and its criteria for a device group widget', () => {
+        expect(query({ ...stale, sourceType: 'deviceGroup' })).toEqual([{
+            columns: [{ criteria, targetCharacteristicId: 'char-kw' }],
+            orderColumnIndex: 0,
+            limit: 1,
+            deviceGroupId: 'group-1',
+        }]);
+    });
+
+    it('sends only the device, service and value path for a device widget', () => {
+        expect(query({ ...stale, sourceType: 'device' })).toEqual([{
+            columns: [{ name: 'value.power' }],
+            orderColumnIndex: 0,
+            limit: 1,
+            deviceId: 'device-1',
+            serviceId: 'service-1',
+        }]);
     });
 });

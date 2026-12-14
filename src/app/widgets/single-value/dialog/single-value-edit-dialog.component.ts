@@ -356,8 +356,34 @@ export class SingleValueEditDialogComponent implements OnInit {
 
     listenForDataSourceTypeChange() {
         this.form.get('sourceType')?.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(sourceType => {
+            this.clearDataSource(sourceType as string);
             this.loadDataSourceOptions(sourceType as string).subscribe();
         });
+    }
+
+    /**
+     * Starts the data source over when the source type changes. Fields of the previous source would otherwise be
+     * saved with the widget and end up in its query: the timescale-wrapper rejects a device next to a device group,
+     * and a column name next to group criteria, with 400 (SNRGY-3331).
+     * Without events, so the listeners of the single fields neither reload options nor read the emptied values.
+     */
+    private clearDataSource(sourceType: string) {
+        this.form.patchValue({
+            measurement: null,
+            vAxis: null,
+            vAxisLabel: null,
+            device: null,
+            service: null,
+            deviceGroupId: null,
+            deviceGroupCriteria: null,
+            targetCharacteristic: null,
+            // as on load: only a device group carries an aggregation, and it starts at the default
+            deviceGroupAggregation: sourceType === 'deviceGroup' ? DEFAULT_AGGREGATION : null,
+        }, { emitEvent: false });
+        this.vAxisValues = [];
+        this.services = [];
+        this.paths = [];
+        this.concept = null;
     }
 
     listenForFormChanges() {

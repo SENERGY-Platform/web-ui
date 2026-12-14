@@ -93,13 +93,16 @@ export class SingleValueService {
     getValues(widget: WidgetModel, date?: Date): Observable<SingleValueModel[]> {
         const m = widget.properties.measurement;
         const name = widget.properties.vAxis ? widget.properties.vAxis.Name : '';
+        // A widget saved before SNRGY-3331 can still carry the fields of a previous source type. Only those of its
+        // own source type go into the query: the timescale-wrapper rejects a column name next to criteria with 400.
+        const isDeviceGroup = widget.properties.sourceType === 'deviceGroup';
         if (singleValueConfigured(widget.properties)) {
             const requestPayload: QueriesRequestElementInfluxModel[] | QueriesRequestV2ElementTimescaleModel[] = [{
                 columns: [{
-                    name: name.length > 0 ? name : undefined,
+                    name: !isDeviceGroup && name.length > 0 ? name : undefined,
                     math: widget.properties.math !== '' ? widget.properties.math : undefined,
-                    criteria: widget.properties.deviceGroupCriteria,
-                    targetCharacteristicId: widget.properties.targetCharacteristic,
+                    criteria: isDeviceGroup ? widget.properties.deviceGroupCriteria : undefined,
+                    targetCharacteristicId: isDeviceGroup ? widget.properties.targetCharacteristic : undefined,
                 },],
                 orderColumnIndex: 0,
             }];
@@ -166,9 +169,13 @@ export class SingleValueService {
                 }
             }
             if (widget.properties.sourceType === 'device' || widget.properties.sourceType === 'deviceGroup') {
-                (requestPayload[0] as QueriesRequestV2ElementTimescaleModel).deviceId = widget.properties.device?.id;
-                (requestPayload[0] as QueriesRequestV2ElementTimescaleModel).serviceId = widget.properties.service?.id;
-                (requestPayload[0] as QueriesRequestV2ElementTimescaleModel).deviceGroupId = widget.properties.deviceGroupId;
+                // the timescale-wrapper rejects a device and a device group in one query with 400
+                if (isDeviceGroup) {
+                    (requestPayload[0] as QueriesRequestV2ElementTimescaleModel).deviceGroupId = widget.properties.deviceGroupId;
+                } else {
+                    (requestPayload[0] as QueriesRequestV2ElementTimescaleModel).deviceId = widget.properties.device?.id;
+                    (requestPayload[0] as QueriesRequestV2ElementTimescaleModel).serviceId = widget.properties.service?.id;
+                }
                 queryMultiple();
                 o = this.exportDataService.queryTimescaleV2(requestPayload).pipe(map(o2 => {
                     const data: any[][][] = [];
