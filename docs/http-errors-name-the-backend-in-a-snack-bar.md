@@ -21,7 +21,10 @@ the same value as before. They differ only in what the user sees:
   `device-repo is not reachable` for status 0. When the error body carries a
   message (a string body, or a string `error` or `message` field), it is
   appended trimmed and cut at 200 characters:
-  `device-repo: request failed (400): name already taken`. The backend is the
+  `device-repo: request failed (400): name already taken`. Without one, the
+  messages of a `validationErrors` object (field name to a list of messages,
+  the 400 of analytics-serving) are appended, joined with `; `; they name
+  their field themselves. The backend is the
   `environment` key whose URL is the longest prefix of the request URL, without
   its `Url` suffix and in kebab case; without a match it is the host. The text
   leaves out the HTTP status text on purpose: over HTTP/2 there is none and

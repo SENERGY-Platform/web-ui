@@ -157,6 +157,23 @@ describe('ErrorHandlerService', () => {
             expect(message({ message: 'name taken' })).toBe('device-repo: request failed (400): name taken');
         });
 
+        // SNRGY-3440: analytics-serving answers the fields a caller has to correct with 400 and this shape
+        it('appends the messages of a validationErrors body', () => {
+            expect(message({
+                validationErrors: {
+                    FilterType: ["The field 'FilterType' must be one of: deviceId, operatorId, import_id"],
+                    TimePath: ["The field 'TimePath' is required for a TimescaleDB export database"],
+                },
+            })).toBe("device-repo: request failed (400): The field 'FilterType' must be one of: deviceId, operatorId, import_id; "
+                + "The field 'TimePath' is required for a TimescaleDB export database");
+        });
+
+        it('prefers an error string over validationErrors and ignores what is not a message', () => {
+            expect(message({ error: 'name taken', validationErrors: { Name: ['other'] } })).toBe('device-repo: request failed (400): name taken');
+            expect(message({ validationErrors: { Name: [1, ' ', null], Other: 'not a list' } })).toBe('device-repo: request failed (400)');
+            expect(message({ validationErrors: null })).toBe('device-repo: request failed (400)');
+        });
+
         it('cuts the message at 200 characters', () => {
             expect(message('x'.repeat(300))).toBe('device-repo: request failed (400): ' + 'x'.repeat(200));
         });

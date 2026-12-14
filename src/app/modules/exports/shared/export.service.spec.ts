@@ -14,8 +14,11 @@
  * limitations under the License.
  */
 
-import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { MatSnackBar } from '@angular/material/snack-bar';
+import { environment } from '../../../../environments/environment';
 import { of, throwError } from 'rxjs';
 import { ExportService } from './export.service';
 import { BrokerExportService } from './broker-export.service';
@@ -177,5 +180,75 @@ describe('getAllExportsQuietly', () => {
             expect(reported).toEqual(['quiet']);
             done();
         });
+    });
+});
+
+/*
+ * SNRGY-3440: analytics-serving answers a rejected or failed start or change with what went wrong: a 403 text for a
+ * source the user may not read, a 400 with validationErrors, a 500 naming the failed step. The central error handler
+ * appends it to the snack bar, so the user reads why the export did not start.
+ */
+describe('starting or changing an export that analytics-serving rejects', () => {
+    const env = environment as Record<string, any>;
+    const original = { ...env };
+    let service: ExportService;
+    let http: HttpTestingController;
+    let snackBar: jasmine.SpyObj<MatSnackBar>;
+
+    beforeEach(() => {
+        env['exportService'] = 'http://serving.test';
+        snackBar = jasmine.createSpyObj<MatSnackBar>('MatSnackBar', ['open']);
+        snackBar.open.and.returnValue({ afterDismissed: () => of(undefined) } as any);
+        TestBed.configureTestingModule({
+            providers: [
+                provideHttpClient(),
+                provideHttpClientTesting(),
+                { provide: MatSnackBar, useValue: snackBar },
+                { provide: LadonService, useValue: { getUserAuthorizationsForURI: () => ({}) } },
+                { provide: DeviceInstancesService, useValue: {} },
+            ],
+        });
+        service = TestBed.inject(ExportService);
+        http = TestBed.inject(HttpTestingController);
+        spyOn(console, 'error');
+    });
+
+    afterEach(() => {
+        http.verify();
+        Object.assign(env, original);
+    });
+
+    const start = (status: number, body: string | object): { result: unknown; snack: string } => {
+        let result: unknown = 'pending';
+        service.startPipeline({} as any).subscribe((created) => (result = created));
+        http.expectOne({ method: 'POST', url: 'http://serving.test/instance' }).flush(body, { status, statusText: '' });
+        return { result, snack: snackBar.open.calls.mostRecent().args[0] };
+    };
+
+    it('shows a denied source and answers null', () => {
+        const { result, snack } = start(403, 'no access to the source of the export');
+
+        expect(result).toBeNull();
+        expect(snack).toBe('export-service: request failed (403): no access to the source of the export');
+    });
+
+    it('shows the fields to correct', () => {
+        const { snack } = start(400, { validationErrors: { ExportDatabaseID: ["The field 'ExportDatabaseID' must name an export database the user can access"] } });
+
+        expect(snack).toBe("export-service: request failed (400): The field 'ExportDatabaseID' must name an export database the user can access");
+    });
+
+    it('shows the step that failed', () => {
+        const { snack } = start(500, 'could not check the access to the import import-1');
+
+        expect(snack).toBe('export-service: request failed (500): could not check the access to the import import-1');
+    });
+
+    it('shows the cause of a rejected change', () => {
+        service.editExport('export-1', {} as any).subscribe();
+
+        http.expectOne({ method: 'PUT', url: 'http://serving.test/instance/export-1' }).flush('no write access to the export', { status: 403, statusText: '' });
+
+        expect(snackBar.open.calls.mostRecent().args[0]).toBe('export-service: request failed (403): no write access to the export');
     });
 });

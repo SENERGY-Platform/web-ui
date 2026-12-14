@@ -82,18 +82,36 @@ export class ErrorHandlerService {
         snackCentralError(this.snackBar, text);
     }
 
-    /** ': <message>' from a string body or the `error`/`message` string of an object body, at most 200 characters. */
+    /**
+     * ': <message>' from a string body, the `error`/`message` string of an object body, or the messages of a
+     * `validationErrors` body (analytics-serving: field name to messages), at most 200 characters.
+     */
     private static bodyMessage(error: HttpErrorResponse): string {
         const body: unknown = error.error;
         let message: unknown = body;
         if (typeof body === 'object' && body !== null) {
-            const fields = body as { error?: unknown; message?: unknown };
+            const fields = body as { error?: unknown; message?: unknown; validationErrors?: unknown };
             message = typeof fields.error === 'string' && fields.error.trim() !== '' ? fields.error : fields.message;
+            if (typeof message !== 'string' || message.trim() === '') {
+                message = ErrorHandlerService.validationMessages(fields.validationErrors);
+            }
         }
         if (typeof message !== 'string' || message.trim() === '') {
             return '';
         }
         return ': ' + message.trim().slice(0, 200);
+    }
+
+    /** The messages of a `validationErrors` object, joined; the messages name their field themselves. */
+    private static validationMessages(errors: unknown): string {
+        if (typeof errors !== 'object' || errors === null) {
+            return '';
+        }
+        return Object.values(errors)
+            .flatMap((messages: unknown) => (Array.isArray(messages) ? messages : []))
+            .filter((message: unknown): message is string => typeof message === 'string' && message.trim() !== '')
+            .map((message) => message.trim())
+            .join('; ');
     }
 
     /** Key of the longest `environment` URL that prefixes `url`, kebab-cased without its Url suffix. */
