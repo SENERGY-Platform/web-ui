@@ -27,6 +27,45 @@
     background-color: color-mix(in srgb, var(--mat-sys-on-surface) 4%, transparent);
 }
 
+.window-line {
+    display: flex;
+    align-items: center;
+}
+
+.window-summary {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.window-summary:disabled {
+    cursor: default;
+}
+
+.summary-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.summary-temperature {
+    font-weight: 500;
+}
+
+.window-hint {
+    padding-bottom: 8px;
+    opacity: 0.75;
+    font-size: 0.85em;
+}
+
 .row {
     display: flex;
     flex-wrap: wrap;

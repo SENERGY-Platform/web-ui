@@ -16,6 +16,7 @@
 
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { filter } from 'rxjs/operators';
 import { MatButton } from '@angular/material/button';
 import { MatButtonToggle, MatButtonToggleGroup } from '@angular/material/button-toggle';
 import { MatCheckbox } from '@angular/material/checkbox';
@@ -25,10 +26,11 @@ import { MatIcon } from '@angular/material/icon';
 import { MatIconButton } from '@angular/material/button';
 import { MatInput } from '@angular/material/input';
 import { MatSlideToggle } from '@angular/material/slide-toggle';
+import { MatTooltip } from '@angular/material/tooltip';
 import { DialogHeaderComponent } from 'src/app/core/components/dialog-header/dialog-header.component';
 import { DialogsService } from 'src/app/core/services/dialogs.service';
 import { SmartServiceInstanceModel } from 'src/app/modules/smart-services/instances/shared/instances.model';
-import { HeatingPlanError, HeatingWindow, WEEKDAY_NAMES, minutesOf } from '../../shared/heating-schedule.plan';
+import { HeatingPlanError, HeatingWindow, WEEKDAY_NAMES, daysText, minutesOf, overlapDays, temperatureText } from '../../shared/heating-schedule.plan';
 import { HeatingScheduleService } from '../../shared/heating-schedule.service';
 import { HeatingThermostat, HeatingZone, resolveZones, serialiseZones, zoneLabel } from '../../shared/heating-schedule.zones';
 
@@ -91,26 +93,64 @@ export interface EditableZone {
     setback: number | null;
 }
 
+/** What is wrong with one window, worded to follow "Window 2: ", or null. */
+export function windowProblem(window: EditableWindow): string | null {
+    if (window.weekdays.length === 0) {
+        return 'choose at least one weekday.';
+    }
+    if (!window.allDay) {
+        if (minutesOf(window.from) === undefined || minutesOf(window.to) === undefined) {
+            return 'enter a start and an end time.';
+        }
+        if (window.from === window.to) {
+            return 'start and end are equal. Use "All day" for a whole day.';
+        }
+    }
+    if (!validTemperature(window.temperature)) {
+        return 'the temperature must be between 5 and 30 °C in steps of 0.5.';
+    }
+    return null;
+}
+
 function windowsProblem(windows: EditableWindow[], where: string): string | null {
     for (let i = 0; i < windows.length; i++) {
-        const window = windows[i];
-        const name = where + 'Window ' + (i + 1) + ': ';
-        if (window.weekdays.length === 0) {
-            return name + 'choose at least one weekday.';
-        }
-        if (!window.allDay) {
-            if (minutesOf(window.from) === undefined || minutesOf(window.to) === undefined) {
-                return name + 'enter a start and an end time.';
-            }
-            if (window.from === window.to) {
-                return name + 'start and end are equal. Use "All day" for a whole day.';
-            }
-        }
-        if (!validTemperature(window.temperature)) {
-            return name + 'the temperature must be between 5 and 30 °C in steps of 0.5.';
+        const problem = windowProblem(windows[i]);
+        if (problem !== null) {
+            return where + 'Window ' + (i + 1) + ': ' + problem;
         }
     }
     return null;
+}
+
+/** The window for the other weekdays: same times and temperature, the weekdays the original leaves out, or the same ones when it has all seven. */
+export function copyForOtherDays(window: EditableWindow): EditableWindow {
+    const others = [0, 1, 2, 3, 4, 5, 6].filter((day) => !window.weekdays.includes(day));
+    return { ...window, weekdays: others.length === 0 ? [...window.weekdays] : others };
+}
+
+/** "Mon to Fri · 06:00–08:00" or "Sat, Sun · All day" */
+export function windowSummary(window: EditableWindow): string {
+    return daysText(window.weekdays) + ' · ' + (window.allDay ? 'All day' : window.from + '–' + window.to);
+}
+
+/** The text the window sets apart from its summary; a temperature that is not a number is left empty. */
+export function windowTemperatureText(window: EditableWindow): string {
+    return window.temperature !== null && Number.isFinite(window.temperature) ? temperatureText(window.temperature) : '';
+}
+
+/** True when the window runs past midnight into the next day. */
+export function endsNextDay(window: EditableWindow): boolean {
+    const from = minutesOf(window.from);
+    const to = minutesOf(window.to);
+    return windowProblem(window) === null && !window.allDay && from !== undefined && to !== undefined && from > to;
+}
+
+/** The weekdays on which the valid window overlaps another valid window of the zone; empty for a window with a problem. */
+export function windowOverlapDays(windows: EditableWindow[], window: EditableWindow): number[] {
+    if (windowProblem(window) !== null) {
+        return [];
+    }
+    return overlapDays(toWindows([window])[0], toWindows(windows.filter((other) => other !== window && windowProblem(other) === null)));
 }
 
 function setbackProblem(setback: number | null, name: string): string | null {
@@ -202,7 +242,7 @@ export function toWindows(windows: EditableWindow[]): HeatingWindow[] {
     templateUrl: './schedule-dialog.component.html',
     styleUrls: ['./schedule-dialog.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [FormsModule, DialogHeaderComponent, MatDialogContent, MatDialogActions, MatButton, MatIconButton, MatIcon, MatInput, MatFormField, MatLabel, MatSuffix, MatButtonToggleGroup, MatButtonToggle, MatSlideToggle, MatCheckbox]
+    imports: [FormsModule, DialogHeaderComponent, MatDialogContent, MatDialogActions, MatButton, MatIconButton, MatIcon, MatInput, MatFormField, MatLabel, MatSuffix, MatButtonToggleGroup, MatButtonToggle, MatSlideToggle, MatCheckbox, MatTooltip]
 })
 export class HeatingScheduleDialogComponent {
     private dialogRef = inject<MatDialogRef<HeatingScheduleDialogComponent, boolean>>(MatDialogRef);
@@ -219,6 +259,62 @@ export class HeatingScheduleDialogComponent {
     zones: EditableZone[] = toEditableZones(this.data.zones, this.data.setback) ?? [];
     setback: number | null = this.data.setback;
     saving = false;
+    /** the windows whose controls are shown; a stored window starts as its summary line */
+    private opened = new Set<EditableWindow>();
+    /** the form as it was opened, to tell whether closing would lose changes */
+    private readonly initial = this.snapshot();
+    private asking = false;
+
+    constructor() {
+        // Escape and a click on the backdrop must ask before they discard changes, so the dialog does not close on its own
+        this.dialogRef.disableClose = true;
+        this.dialogRef.backdropClick().subscribe(() => this.close());
+        this.dialogRef.keydownEvents().pipe(filter((event) => event.key === 'Escape')).subscribe(() => this.close());
+    }
+
+    private snapshot(): string {
+        return JSON.stringify({ zones: this.zones, setback: this.setback });
+    }
+
+    get changed(): boolean {
+        return this.snapshot() !== this.initial;
+    }
+
+    hasProblem(window: EditableWindow): boolean {
+        return windowProblem(window) !== null;
+    }
+
+    /** A window with a problem is always open, so the problem cannot be hidden. */
+    isOpen(window: EditableWindow): boolean {
+        return this.opened.has(window) || this.hasProblem(window);
+    }
+
+    toggleWindow(window: EditableWindow): void {
+        if (this.hasProblem(window)) {
+            return;
+        }
+        if (!this.opened.delete(window)) {
+            this.opened.add(window);
+        }
+    }
+
+    summary(window: EditableWindow): string {
+        return windowSummary(window);
+    }
+
+    temperatureLabel(window: EditableWindow): string {
+        return windowTemperatureText(window);
+    }
+
+    endsNextDay(window: EditableWindow): boolean {
+        return endsNextDay(window);
+    }
+
+    /** "Overlaps another time window on Mon to Wed. The warmer one applies." or null */
+    overlapText(zone: EditableZone, window: EditableWindow): string | null {
+        const days = windowOverlapDays(zone.windows, window);
+        return days.length === 0 ? null : 'Overlaps another time window on ' + daysText(days) + '. The warmer one applies.';
+    }
 
     get problem(): string | null {
         return validateZones(this.zones, this.setback, this.thermostats);
@@ -244,10 +340,19 @@ export class HeatingScheduleDialogComponent {
     }
 
     addWindow(zone: EditableZone): void {
-        zone.windows.push(newWindow());
+        const window = newWindow();
+        zone.windows.push(window);
+        this.opened.add(window);
+    }
+
+    copyWindow(zone: EditableZone, index: number): void {
+        const window = copyForOtherDays(zone.windows[index]);
+        zone.windows.splice(index + 1, 0, window);
+        this.opened.add(window);
     }
 
     removeWindow(zone: EditableZone, index: number): void {
+        this.opened.delete(zone.windows[index]);
         zone.windows.splice(index, 1);
     }
 
@@ -271,11 +376,22 @@ export class HeatingScheduleDialogComponent {
         zone.devices = checked ? [...zone.devices.filter((id) => id !== deviceId), deviceId] : zone.devices.filter((id) => id !== deviceId);
     }
 
+    /** Closes at once without changes, else asks first; asking again while the question is open does nothing. */
     close(): void {
-        if (this.saving) {
+        if (this.saving || this.asking) {
             return;
         }
-        this.dialogRef.close(false);
+        if (!this.changed) {
+            this.dialogRef.close(false);
+            return;
+        }
+        this.asking = true;
+        this.dialogsService.openConfirmDialog('Discard changes?', 'The heating plan was changed and not saved.', { cancel: 'Keep editing', confirm: 'Discard' }).afterClosed().subscribe((discard) => {
+            this.asking = false;
+            if (discard === true) {
+                this.dialogRef.close(false);
+            }
+        });
     }
 
     save(): void {
@@ -290,10 +406,8 @@ export class HeatingScheduleDialogComponent {
             }
             // a save in flight must end in a reload of the widget, so the dialog cannot be dismissed meanwhile
             this.saving = true;
-            this.dialogRef.disableClose = true;
             this.service.saveSchedule(this.data.instance.id, schedule, setback).subscribe((saved) => {
                 this.saving = false;
-                this.dialogRef.disableClose = false;
                 if (saved) {
                     this.dialogRef.close(true);
                 }

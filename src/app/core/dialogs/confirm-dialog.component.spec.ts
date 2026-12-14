@@ -64,3 +64,24 @@ describe('ConfirmDialogComponent', () => {
         expect(close).toHaveBeenCalledOnceWith(true);
     });
 });
+
+describe('ConfirmDialogComponent with button labels', () => {
+    it('shows the given labels and still closes with false on the first and true on the second button', async () => {
+        const close = jasmine.createSpy('close');
+        await TestBed.configureTestingModule({
+            imports: [ConfirmDialogComponent],
+            providers: [
+                { provide: MatDialogRef, useValue: { close } },
+                { provide: MAT_DIALOG_DATA, useValue: { title: 'Discard changes?', text: 'Not saved.', labels: { cancel: 'Keep editing', confirm: 'Discard' } } },
+            ],
+        }).compileComponents();
+        const fixture = TestBed.createComponent(ConfirmDialogComponent);
+        fixture.detectChanges();
+
+        const buttons: HTMLButtonElement[] = Array.from(fixture.nativeElement.querySelectorAll('mat-dialog-actions button'));
+        expect(buttons.map((b) => b.textContent?.trim())).toEqual(['Keep editing', 'Discard']);
+        buttons[0].click();
+        buttons[1].click();
+        expect(close.calls.allArgs()).toEqual([[false], [true]]);
+    });
+});

@@ -105,7 +105,7 @@ describe('HeatingScheduleComponent', () => {
         expect(fixture.nativeElement.textContent).toContain('Please configure widget!');
     });
 
-    it('loads the configured instance and shows the current target and seven week rows', () => {
+    it('loads the configured instance and shows the zone sentence and seven week rows', () => {
         instances.getInstance.and.returnValue(of(instanceWith(schedule, 17)));
         component.widget = configuredWidget;
         fixture.detectChanges();
@@ -113,13 +113,14 @@ describe('HeatingScheduleComponent', () => {
         fixture.detectChanges();
 
         expect(instances.getInstance).toHaveBeenCalledWith('inst-1');
-        expect(fixture.nativeElement.querySelector('.current').textContent).toContain('21 °C');
-        expect(fixture.nativeElement.querySelector('.next')).toBeNull();
+        expect(fixture.nativeElement.querySelector('.current').textContent).toBe('–');
+        expect(fixture.nativeElement.querySelector('.sentence').textContent).toBe('No room temperature, plan 21 °C');
+        expect(fixture.nativeElement.querySelector('.line-next')).toBeNull();
         expect(fixture.nativeElement.querySelectorAll('.week .bar').length).toBe(7);
         expect(fixture.nativeElement.querySelector('.edit-schedule')).not.toBeNull();
     });
 
-    it('shows one block per zone with its thermostats, its own target and its own week', () => {
+    it('shows one row per zone with its name, its own sentence and its own week behind a click', () => {
         instances.getInstance.and.returnValue(of(instanceWith(zonesSchedule, 17, thermostats)));
         component.widget = configuredWidget;
         fixture.detectChanges();
@@ -129,15 +130,31 @@ describe('HeatingScheduleComponent', () => {
         const zones: HTMLElement[] = Array.from(fixture.nativeElement.querySelectorAll('.zone'));
         expect(zones.length).toBe(2);
         expect(zones[0].querySelector('.zone-name')!.textContent).toBe('Bath');
-        expect(zones[0].querySelector('.zone-devices')!.textContent).toBe('Bath');
-        expect(zones[0].querySelector('.current')!.textContent).toContain('24 °C');
+        expect(zones[0].querySelector('.sentence')!.textContent).toBe('No room temperature, plan 24 °C');
         expect(zones[1].querySelector('.zone-name')!.textContent).toBe('Rest');
-        expect(zones[1].querySelector('.zone-devices')!.textContent).toBe('Hall, Kitchen');
-        expect(zones[1].querySelector('.current')!.textContent).toContain('17 °C');
+        expect(zones[1].querySelector('.sentence')!.textContent).toBe('No room temperature, plan 17 °C');
+        expect(zones[0].querySelector('.zone-row')!.getAttribute('aria-label')).toBe('Show details of Bath');
         expect(fixture.nativeElement.querySelectorAll('.week .bar').length).toBe(0);
-        zones.forEach((zone) => (zone.querySelector('.week-toggle') as HTMLElement).click());
+        zones.forEach((zone) => (zone.querySelector('.zone-row') as HTMLElement).click());
         fixture.detectChanges();
         expect(fixture.nativeElement.querySelectorAll('.week .bar').length).toBe(14);
+        expect(zones[0].querySelector('.zone-row')!.getAttribute('aria-label')).toBe('Hide details of Bath');
+    });
+
+    it('keeps what the user opened or closed per zone over a reload', () => {
+        instances.getInstance.and.returnValue(of(instanceWith(zonesSchedule, 17, thermostats)));
+        component.widget = configuredWidget;
+        fixture.detectChanges();
+        init.next('w1');
+        fixture.detectChanges();
+
+        (fixture.nativeElement.querySelectorAll('.zone-row')[1] as HTMLElement).click();
+        fixture.detectChanges();
+        init.next('w1');
+        fixture.detectChanges();
+
+        const open = Array.from(fixture.nativeElement.querySelectorAll('.zone-row')).map((row) => (row as HTMLElement).getAttribute('aria-expanded'));
+        expect(open).toEqual(['false', 'true']);
     });
 
     it('leaves a zone without a selected thermostat out and shows a legacy plan without a zone name', () => {
@@ -154,19 +171,6 @@ describe('HeatingScheduleComponent', () => {
         fixture.detectChanges();
         expect(fixture.nativeElement.querySelectorAll('.zone').length).toBe(1);
         expect(fixture.nativeElement.querySelector('.zone-name')).toBeNull();
-    });
-
-    it('shortens a long thermostat list and keeps the full one as title', () => {
-        const many = JSON.stringify(['a', 'b', 'c', 'd', 'e'].map((id) => option('urn:' + id, 'T' + id)));
-        instances.getInstance.and.returnValue(of(instanceWith(zonesSchedule, 17, many)));
-        component.widget = configuredWidget;
-        fixture.detectChanges();
-        init.next('w1');
-        fixture.detectChanges();
-
-        const shown: HTMLElement = fixture.nativeElement.querySelectorAll('.zone-devices')[1];
-        expect(shown.textContent).toBe('Ta, Tc, Td and 1 more');
-        expect(shown.title).toBe('Ta, Tc, Td, Te');
     });
 
     it('shows a resolution error of the smart service and offers no editor', () => {
@@ -326,51 +330,65 @@ describe('HeatingScheduleComponent', () => {
 
         it('shows the instance status as error, starting or running', () => {
             load(constant(21), { error: 'The service failed' });
-            expect(text('.status-error')).toBe('The service failed');
+            expect(text('.status-error .status-text')).toBe('The service failed');
+            expect(text('.status-error .status-icon')).toBe('error_outline');
+            expect(fixture.nativeElement.querySelector('.status-error').title).toBe('The service failed');
 
             load(constant(21), { ready: false });
-            expect(text('.status-starting')).toBe('Starting');
+            expect(text('.status-starting .status-text')).toBe('Starting');
+            expect(text('.status-starting .status-icon')).toBe('hourglass_empty');
             expect(fixture.nativeElement.querySelector('.status-error')).toBeNull();
 
             load(constant(21));
-            expect(text('.status-running')).toBe('Running');
+            expect(text('.status-running .status-text')).toBe('On');
+            expect(text('.status-running .status-icon')).toBe('check_circle_outline');
         });
 
-        it('shows the measured value big with the planned target beside it', () => {
+        it('shows the measured value big with the sentence beside it', () => {
             deviceValues(21.3, 24, 80);
             load(constant(24));
 
             expect(text('.current')).toBe('21.3 °C');
-            expect(text('.target')).toBe('target 24 °C');
-            expect(fixture.nativeElement.querySelector('.batteries')).toBeNull();
-            expect(fixture.nativeElement.querySelector('.manual')).toBeNull();
+            expect(text('.sentence')).toBe('Target 24 °C');
+            expect(fixture.nativeElement.querySelector('.line-battery')).toBeNull();
+            expect(fixture.nativeElement.querySelector('.line-manual')).toBeNull();
         });
 
-        it('keeps the planned target big without a room value and shows no error for missing values', () => {
+        it('says that the target is reached within half a degree', () => {
+            deviceValues(23.5, 24, 80);
+            load(constant(24));
+
+            expect(text('.sentence')).toBe('Target 24 °C reached');
+            expect(text('.state-icon')).toBe('check');
+        });
+
+        it('shows a dash instead of the planned target without a room value and no error for missing values', () => {
             devices.getDeviceListByIds.and.returnValue(of([{ id: 'urn:a', device_type_id: 'dt' }] as unknown as DeviceInstanceModel[]));
             deviceTypes.getDeviceTypeListByIds.and.returnValue(of([type('dt', variable(TEMPERATURE_FUNCTION, [TARGET_ASPECT])) as unknown as DeviceTypeModel]));
             commands.runCommands.and.returnValue(of([{ status_code: 200, message: 24 }]));
             load(constant(24));
 
-            expect(text('.current')).toBe('24 °C');
-            expect(fixture.nativeElement.querySelector('.target')).toBeNull();
+            expect(text('.current')).toBe('–');
+            expect(fixture.nativeElement.querySelector('.current').classList).toContain('muted');
+            expect(text('.sentence')).toBe('No room temperature, plan 24 °C');
+            expect(text('.state-icon')).toBe('warning_amber');
             expect(fixture.nativeElement.querySelector('.message.error')).toBeNull();
         });
 
         it('shows the widget as before when the device lookup or the batch fails', () => {
             devices.getDeviceListByIds.and.returnValue(throwError(() => new Error('lookup')));
             load(constant(24));
-            expect(text('.current')).toBe('24 °C');
+            expect(text('.sentence')).toBe('No room temperature, plan 24 °C');
 
             devices.getDeviceListByIds.and.returnValue(of([{ id: 'urn:a', device_type_id: 'dt' }] as unknown as DeviceInstanceModel[]));
             deviceTypes.getDeviceTypeListByIds.and.returnValue(of([type('dt', variable(TEMPERATURE_FUNCTION, [AIR_ASPECT, READING_ASPECT])) as unknown as DeviceTypeModel]));
             commands.runCommands.and.returnValue(of([]));
             init.next('w1');
             fixture.detectChanges();
-            expect(text('.current')).toBe('24 °C');
+            expect(text('.sentence')).toBe('No room temperature, plan 24 °C');
         });
 
-        it('reads the list form device-command answers with and shows the heating pill', () => {
+        it('reads the list form device-command answers with and says that the zone is heating', () => {
             devices.getDeviceListByIds.and.returnValue(of([{ id: 'urn:a', device_type_id: 'dt' }] as unknown as DeviceInstanceModel[]));
             deviceTypes.getDeviceTypeListByIds.and.returnValue(of([type('dt',
                 variable(TEMPERATURE_FUNCTION, [AIR_ASPECT, READING_ASPECT]), variable(BINARY_STATE_FUNCTION, [HEATING_ASPECT])) as unknown as DeviceTypeModel]));
@@ -378,43 +396,80 @@ describe('HeatingScheduleComponent', () => {
             load(constant(21));
 
             expect(text('.current')).toBe('18.2 °C');
-            expect(text('.heating')).toContain('Heating');
+            expect(text('.sentence')).toBe('Heating to 21 °C');
+            expect(text('.state-icon')).toBe('local_fire_department');
         });
 
-        it('shows no heating pill when the thermostat is not heating', () => {
+        it('does not say heating when the thermostat is not heating', () => {
             devices.getDeviceListByIds.and.returnValue(of([{ id: 'urn:a', device_type_id: 'dt' }] as unknown as DeviceInstanceModel[]));
             deviceTypes.getDeviceTypeListByIds.and.returnValue(of([type('dt', variable(BINARY_STATE_FUNCTION, [HEATING_ASPECT])) as unknown as DeviceTypeModel]));
             commands.runCommands.and.returnValue(of([{ status_code: 200, message: [false] }]));
             load(constant(21));
 
-            expect(fixture.nativeElement.querySelector('.heating')).toBeNull();
+            expect(fixture.nativeElement.querySelector('.state-heating')).toBeNull();
         });
 
         it('names a thermostat with a low battery', () => {
             deviceValues(21, 24, 12);
             load(constant(24));
 
-            expect(text('.battery')).toContain('Hall 12 %');
+            expect(text('.line-battery')).toContain('Hall battery 12 %');
+            expect(text('.line-battery .line-icon')).toBe('battery_alert');
+            expect(fixture.nativeElement.querySelector('.line-battery').classList).toContain('warn');
         });
 
-        it('warns about a manual override without a next switch', () => {
+        it('names a manual override without a next switch and sets the common set point as target', () => {
             deviceValues(21, 23, 80);
             load(constant(24));
 
-            expect(text('.manual')).toBe('Manual 23 °C');
+            expect(text('.line-manual .line-text')).toBe('Set by hand');
+            expect(text('.sentence')).toBe('Target 23 °C');
         });
 
-        it('expands the week of a single zone and collapses it with several, and the toggle switches it', () => {
+        it('shows the next switch only when nothing was set by hand', () => {
+            load('{"windows":[{"weekdays":[0,1,2,3,4,5,6],"from":"06:00","to":"07:00","temperature":24}]}');
+
+            expect(text('.line-next')).toContain('from');
+            expect(fixture.nativeElement.querySelector('.line-manual')).toBeNull();
+        });
+
+        it('lists the details of an open zone and the strip of a closed one', () => {
+            deviceValues(20.8, 23, 80);
+            load(constant(24));
+
+            const rows = Array.from(fixture.nativeElement.querySelectorAll('.detail-row')).map((row) => [(row as HTMLElement).querySelector('.detail-label')!.textContent, (row as HTMLElement).querySelector('.detail-value')!.textContent]);
+            expect(rows).toEqual([['Plan now', '24 °C'], ['Hall', '20.8 °C, set to 23 °C']]);
+            expect(fixture.nativeElement.querySelector('.bar-strip')).toBeNull();
+
+            (fixture.nativeElement.querySelector('.zone-row') as HTMLElement).click();
+            fixture.detectChanges();
+            expect(fixture.nativeElement.querySelector('.detail-row')).toBeNull();
+            expect(fixture.nativeElement.querySelectorAll('.bar-strip .now-marker').length).toBe(1);
+            expect(fixture.nativeElement.querySelector('.bar-strip').textContent.trim()).toBe('');
+        });
+
+        it('opens the details of a single zone and closes them with several, and a click switches them', () => {
             load(constant(21));
             expect(fixture.nativeElement.querySelectorAll('.week .bar').length).toBe(7);
-            expect(fixture.nativeElement.querySelector('.week-toggle').getAttribute('aria-label')).toBe('Hide week');
+            expect(fixture.nativeElement.querySelector('.zone-row').getAttribute('aria-expanded')).toBe('true');
+            expect(fixture.nativeElement.querySelector('.zone-row').getAttribute('aria-label')).toBe('Hide details');
             expect(fixture.nativeElement.querySelectorAll('.week .now-marker').length).toBe(1);
             expect(fixture.nativeElement.querySelectorAll('.bar-today .now-marker').length).toBe(1);
 
-            (fixture.nativeElement.querySelector('.week-toggle') as HTMLElement).click();
+            (fixture.nativeElement.querySelector('.zone-row') as HTMLElement).click();
             fixture.detectChanges();
             expect(fixture.nativeElement.querySelector('.week')).toBeNull();
-            expect(fixture.nativeElement.querySelector('.week-toggle').getAttribute('aria-label')).toBe('Show week');
+            expect(fixture.nativeElement.querySelector('.zone-row').getAttribute('aria-expanded')).toBe('false');
+            expect(fixture.nativeElement.querySelector('.zone-row').getAttribute('aria-label')).toBe('Show details');
+        });
+
+        it('offers the edit action as an icon button in the header', () => {
+            load(constant(21));
+
+            const button = fixture.nativeElement.querySelector('.header-row .edit-schedule') as HTMLElement;
+            expect(button.getAttribute('aria-label')).toBe('Edit plan');
+            expect(button.getAttribute('matTooltip')).toBe('Edit plan');
+            expect(text('.instance-name')).toBe('Home');
         });
 
         it('shows the legend of the colour scale', () => {
@@ -467,7 +522,7 @@ describe('HeatingScheduleComponent', () => {
                 loadWithSizes(200);
 
                 expect(fixture.nativeElement.querySelector('.week')).toBeNull();
-                expect(fixture.nativeElement.querySelector('.week-toggle').getAttribute('aria-label')).toBe('Show week');
+                expect(fixture.nativeElement.querySelector('.zone-row').getAttribute('aria-expanded')).toBe('false');
             });
 
             it('keeps the week when it fits', () => {
@@ -478,9 +533,9 @@ describe('HeatingScheduleComponent', () => {
 
             it('lets a toggle of the user win over the automatic collapse, also on resize', () => {
                 loadWithSizes(100);
-                (fixture.nativeElement.querySelector('.week-toggle') as HTMLElement).click();
+                (fixture.nativeElement.querySelector('.zone-row') as HTMLElement).click();
                 fixture.detectChanges();
-                (fixture.nativeElement.querySelector('.week-toggle') as HTMLElement).click();
+                (fixture.nativeElement.querySelector('.zone-row') as HTMLElement).click();
                 fixture.detectChanges();
                 expect(fixture.nativeElement.querySelector('.week')).not.toBeNull();
 
@@ -532,8 +587,8 @@ describe('HeatingScheduleComponent', () => {
                 load(constant(21));
 
                 expect(warmup.newestRows).toHaveBeenCalledWith('exp-1', [0]);
-                expect(text('.warming')).toBe('Warming up to 21 °C, about 35 min left');
-                expect(text('.window-text')).toBe('Heats from 05:25 for 21 °C at 06:00');
+                expect(text('.line-warming .line-text')).toBe('Warming up to 21 °C, about 35 min left');
+                expect(text('.line-window .line-text')).toBe('Heats from 05:25 for 21 °C at 06:00');
                 expect(fixture.nativeElement.querySelector('.learning')).toBeNull();
                 expect(fixture.nativeElement.querySelectorAll('.bar-today .hatch').length).toBe(1);
                 expect(fixture.nativeElement.querySelectorAll('.week .hatch').length).toBe(1);
@@ -565,7 +620,7 @@ describe('HeatingScheduleComponent', () => {
 
                 expect(warmup.newestRows).toHaveBeenCalledWith('exp-1', [1]);
                 expect(fixture.nativeElement.querySelectorAll('.zone').length).toBe(1);
-                expect(text('.warming')).toBe('Warming up to 21 °C, about 35 min left');
+                expect(text('.line-warming .line-text')).toBe('Warming up to 21 °C, about 35 min left');
             });
 
             it('shows the learning line for a zone without a row and keeps the rest as it was', () => {
@@ -575,7 +630,7 @@ describe('HeatingScheduleComponent', () => {
 
                 expect(fixture.nativeElement.querySelector('.learning')).toBeNull();
                 expect(infoIcon()?.matTooltip).toBe('Learning the warm-up time');
-                expect(fixture.nativeElement.querySelector('.warming')).toBeNull();
+                expect(fixture.nativeElement.querySelector('.line-warming')).toBeNull();
                 expect(fixture.nativeElement.querySelector('.hatch')).toBeNull();
             });
 
@@ -583,7 +638,7 @@ describe('HeatingScheduleComponent', () => {
                 load(constant(21));
 
                 expect(warmup.newestRows).not.toHaveBeenCalled();
-                for (const selector of ['.warming', '.window-text', '.learning', '.hatch', '.stations', '.info-icon']) {
+                for (const selector of ['.line-warming', '.line-window', '.learning', '.hatch', '.stations', '.info-icon']) {
                     expect(fixture.nativeElement.querySelector(selector)).withContext(selector).toBeNull();
                 }
             });

@@ -22,7 +22,7 @@ import { DialogsService } from 'src/app/core/services/dialogs.service';
 import { HeatingWindow, weekSegments } from '../../shared/heating-schedule.plan';
 import { HeatingScheduleService } from '../../shared/heating-schedule.service';
 import { HeatingZone, serialiseZones } from '../../shared/heating-schedule.zones';
-import { EditableWindow, EditableZone, HeatingScheduleDialogComponent, newWindow, newZone, toEditable, toEditableZones, toWindows, toZones, validate, validateZones } from './schedule-dialog.component';
+import { EditableWindow, EditableZone, HeatingScheduleDialogComponent, copyForOtherDays, endsNextDay, newWindow, newZone, toEditable, toEditableZones, toWindows, toZones, validate, validateZones, windowOverlapDays, windowProblem, windowSummary, windowTemperatureText } from './schedule-dialog.component';
 
 describe('heating schedule editor rules', () => {
     const window = (change: Partial<EditableWindow> = {}): EditableWindow => ({ ...newWindow(), ...change });
@@ -85,6 +85,54 @@ describe('heating schedule editor rules', () => {
             { weekdays: [0, 1], from: '18:00', to: '22:00', temperature: 20 },
             { weekdays: [0, 1, 2, 3, 4], from: '00:00', to: '00:00', temperature: 20 },
         ]);
+    });
+});
+
+describe('time window summary rules', () => {
+    const window = (change: Partial<EditableWindow> = {}): EditableWindow => ({ ...newWindow(), ...change });
+
+    it('writes the days and the time as one line, all day without a time', () => {
+        expect(windowSummary(window())).toBe('Mon to Fri · 06:00–08:00');
+        expect(windowSummary(window({ weekdays: [5, 6], allDay: true }))).toBe('Sat, Sun · All day');
+        expect(windowSummary(window({ weekdays: [] }))).toContain('No day');
+    });
+
+    it('sets the temperature apart and leaves it empty when it is not a number', () => {
+        expect(windowTemperatureText(window({ temperature: 21.5 }))).toBe('21.5 °C');
+        expect(windowTemperatureText(window({ temperature: null }))).toBe('');
+    });
+
+    it('names what is wrong with one window', () => {
+        expect(windowProblem(window())).toBeNull();
+        expect(windowProblem(window({ weekdays: [] }))).toContain('weekday');
+        expect(windowProblem(window({ from: '' }))).toContain('start and an end');
+        expect(windowProblem(window({ temperature: 3 }))).toContain('between 5 and 30');
+    });
+
+    it('copies to the weekdays the original leaves out, and to the same ones when it has all seven', () => {
+        expect(copyForOtherDays(window({ temperature: 22 }))).toEqual(window({ weekdays: [5, 6], temperature: 22 }));
+        expect(copyForOtherDays(window({ weekdays: [0, 1, 2, 3, 4, 5, 6] })).weekdays).toEqual([0, 1, 2, 3, 4, 5, 6]);
+        const original = window();
+        copyForOtherDays(original).weekdays.push(1);
+        expect(original.weekdays).toEqual([0, 1, 2, 3, 4]);
+    });
+
+    it('says a window ends the next day only when it is valid, not all day and starts after it ends', () => {
+        expect(endsNextDay(window({ weekdays: [5], from: '22:00', to: '01:00' }))).toBeTrue();
+        expect(endsNextDay(window())).toBeFalse();
+        expect(endsNextDay(window({ from: '22:00', to: '01:00', allDay: true }))).toBeFalse();
+        expect(endsNextDay(window({ from: '22:00', to: '01:00', weekdays: [] }))).toBeFalse();
+    });
+
+    it('finds the overlap with the other valid windows of the zone and ignores a window with a problem', () => {
+        const mine = window({ weekdays: [0, 1, 2], from: '06:00', to: '08:00' });
+        const other = window({ weekdays: [0, 1, 2, 4], from: '07:30', to: '10:00' });
+        const broken = window({ weekdays: [3], from: '06:00', to: '08:00', temperature: 99 });
+
+        expect(windowOverlapDays([mine, other, broken], mine)).toEqual([0, 1, 2]);
+        expect(windowOverlapDays([mine, broken], mine)).toEqual([]);
+        expect(windowOverlapDays([mine, other, broken], broken)).toEqual([]);
+        expect(windowOverlapDays([mine, window({ weekdays: [0], from: '08:00', to: '09:00' })], mine)).toEqual([]);
     });
 });
 
@@ -159,6 +207,14 @@ describe('zone editor rules', () => {
     });
 });
 
+/** A dialog ref that records close and lets a test fire the backdrop click and the key events. */
+function dialogRefMock() {
+    const backdrop = new Subject<MouseEvent>();
+    const keys = new Subject<KeyboardEvent>();
+    const ref = { disableClose: false, close: jasmine.createSpy('close'), backdropClick: () => backdrop.asObservable(), keydownEvents: () => keys.asObservable() };
+    return { ref, backdrop, keys };
+}
+
 describe('HeatingScheduleDialogComponent zones', () => {
     let fixture: ComponentFixture<HeatingScheduleDialogComponent>;
     let component: HeatingScheduleDialogComponent;
@@ -167,7 +223,7 @@ describe('HeatingScheduleDialogComponent zones', () => {
         await TestBed.configureTestingModule({
             imports: [HeatingScheduleDialogComponent],
             providers: [
-                { provide: MatDialogRef, useValue: { disableClose: false, close: jasmine.createSpy('close') } },
+                { provide: MatDialogRef, useValue: dialogRefMock().ref },
                 {
                     provide: MAT_DIALOG_DATA,
                     useValue: {
@@ -255,12 +311,12 @@ describe('HeatingScheduleDialogComponent zones', () => {
 
 describe('HeatingScheduleDialogComponent save', () => {
     let fixture: ComponentFixture<HeatingScheduleDialogComponent>;
-    let dialogRef: { disableClose: boolean; close: jasmine.Spy };
+    let dialogRef: ReturnType<typeof dialogRefMock>['ref'];
     let saving: Subject<boolean>;
     let service: jasmine.SpyObj<HeatingScheduleService>;
 
     beforeEach(async () => {
-        dialogRef = { disableClose: false, close: jasmine.createSpy('close') };
+        dialogRef = dialogRefMock().ref;
         saving = new Subject<boolean>();
         service = jasmine.createSpyObj<HeatingScheduleService>('HeatingScheduleService', ['saveSchedule']);
         service.saveSchedule.and.returnValue(saving);
@@ -292,11 +348,167 @@ describe('HeatingScheduleDialogComponent save', () => {
         expect(dialogRef.close).toHaveBeenCalledOnceWith(true);
     });
 
-    it('can be dismissed again when the save failed', () => {
+    it('can be closed again when the save failed', () => {
         fixture.componentInstance.save();
         saving.next(false);
 
-        expect(dialogRef.disableClose).toBeFalse();
         expect(dialogRef.close).not.toHaveBeenCalled();
+        fixture.componentInstance.close();
+        expect(dialogRef.close).toHaveBeenCalledOnceWith(false);
+    });
+});
+
+describe('HeatingScheduleDialogComponent windows and closing', () => {
+    let fixture: ComponentFixture<HeatingScheduleDialogComponent>;
+    let component: HeatingScheduleDialogComponent;
+    let mock: ReturnType<typeof dialogRefMock>;
+    let confirm: jasmine.Spy;
+    let questions: Array<Subject<boolean>>;
+
+    const stored: HeatingZone[] = [{
+        name: 'Alle',
+        devices: null,
+        windows: [
+            { weekdays: [0, 1, 2, 3, 4], from: '06:00', to: '08:00', temperature: 20 },
+            { weekdays: [0, 1, 2, 4], from: '07:30', to: '10:00', temperature: 22 },
+            { weekdays: [5], from: '22:00', to: '01:00', temperature: 21 },
+        ],
+        setback: null,
+    }];
+
+    beforeEach(async () => {
+        mock = dialogRefMock();
+        questions = [];
+        confirm = jasmine.createSpy('openConfirmDialog').and.callFake(() => {
+            const question = new Subject<boolean>();
+            questions.push(question);
+            return { afterClosed: () => question.asObservable() };
+        });
+        await TestBed.configureTestingModule({
+            imports: [HeatingScheduleDialogComponent],
+            providers: [
+                { provide: MatDialogRef, useValue: mock.ref },
+                { provide: MAT_DIALOG_DATA, useValue: { instance: { id: 'inst-1' }, zones: stored, setback: 17, thermostats: [{ deviceId: 'urn:a', label: 'A' }] } },
+                { provide: DialogsService, useValue: { openConfirmDialog: confirm } },
+                { provide: HeatingScheduleService, useValue: jasmine.createSpyObj('HeatingScheduleService', ['saveSchedule']) },
+            ],
+        })
+            .overrideComponent(HeatingScheduleDialogComponent, { set: { imports: [], schemas: [NO_ERRORS_SCHEMA] } })
+            .compileComponents();
+        fixture = TestBed.createComponent(HeatingScheduleDialogComponent);
+        component = fixture.componentInstance;
+        fixture.detectChanges();
+    });
+
+    const el = (): HTMLElement => fixture.nativeElement;
+    const windows = () => component.zones[0].windows;
+    /** Answers the oldest open question like a dialog that closes. */
+    const answer = (value: boolean): void => {
+        const question = questions.shift()!;
+        question.next(value);
+        question.complete();
+    };
+
+    it('shows a stored window as one summary line with the temperature set apart and no controls', () => {
+        const lines = Array.from(el().querySelectorAll('.window-summary')).map((line) => [line.querySelector('.summary-text')!.textContent, line.querySelector('.summary-temperature')!.textContent]);
+
+        expect(lines).toEqual([['Mon to Fri · 06:00–08:00', '20 °C'], ['Mon to Wed, Fri · 07:30–10:00', '22 °C'], ['Sat · 22:00–01:00', '21 °C']]);
+        expect(el().querySelector('.window mat-button-toggle-group')).toBeNull();
+        expect(el().querySelector('.copy')!.getAttribute('aria-label')).toBe('Copy time window');
+        expect(el().querySelector('.remove[aria-label="Delete time window"]')).not.toBeNull();
+    });
+
+    it('opens the controls of a window by a click on its line and closes them by another', () => {
+        (el().querySelector('.window-summary') as HTMLElement).click();
+        fixture.detectChanges();
+        expect(el().querySelectorAll('.window mat-button-toggle-group').length).toBe(1);
+        expect(el().querySelector('.window-summary')!.getAttribute('aria-expanded')).toBe('true');
+
+        (el().querySelector('.window-summary') as HTMLElement).click();
+        fixture.detectChanges();
+        expect(el().querySelector('.window mat-button-toggle-group')).toBeNull();
+    });
+
+    it('keeps a window with a problem open and ignores the click that would close it', () => {
+        windows()[0].weekdays = [];
+        fixture.detectChanges();
+
+        expect(component.isOpen(windows()[0])).toBeTrue();
+        component.toggleWindow(windows()[0]);
+        expect(component.isOpen(windows()[0])).toBeTrue();
+    });
+
+    it('starts an added window open and a copy open, right after the original', () => {
+        component.addWindow(component.zones[0]);
+        expect(component.isOpen(windows()[3])).toBeTrue();
+        expect(component.isOpen(windows()[0])).toBeFalse();
+
+        component.copyWindow(component.zones[0], 0);
+
+        expect(windows()[1]).toEqual({ weekdays: [5, 6], from: '06:00', to: '08:00', temperature: 20, allDay: false });
+        expect(component.isOpen(windows()[1])).toBeTrue();
+        expect(windows().length).toBe(5);
+    });
+
+    it('shows the hints at a closed window', () => {
+        fixture.detectChanges();
+        const overlaps = Array.from(el().querySelectorAll('.overlap')).map((hint) => hint.textContent);
+
+        expect(overlaps).toEqual(['Overlaps another time window on Mon to Wed, Fri. The warmer one applies.', 'Overlaps another time window on Mon to Wed, Fri. The warmer one applies.']);
+        expect(Array.from(el().querySelectorAll('.ends-next-day')).map((hint) => hint.textContent)).toEqual(['Ends the next day.']);
+    });
+
+    it('closes at once without changes, also on Escape and on a click on the backdrop', () => {
+        component.close();
+        mock.keys.next({ key: 'Escape' } as KeyboardEvent);
+        mock.backdrop.next({} as MouseEvent);
+
+        expect(confirm).not.toHaveBeenCalled();
+        expect(mock.ref.close).toHaveBeenCalledTimes(3);
+        expect(mock.ref.disableClose).toBeTrue();
+    });
+
+    it('does not count opening a window as a change', () => {
+        component.toggleWindow(windows()[0]);
+        component.close();
+
+        expect(confirm).not.toHaveBeenCalled();
+        expect(mock.ref.close).toHaveBeenCalledOnceWith(false);
+    });
+
+    it('asks before it discards changes, from the cancel button, Escape and the backdrop alike', () => {
+        component.copyWindow(component.zones[0], 0);
+        component.close();
+
+        expect(confirm).toHaveBeenCalledOnceWith('Discard changes?', 'The heating plan was changed and not saved.', { cancel: 'Keep editing', confirm: 'Discard' });
+        expect(mock.ref.close).not.toHaveBeenCalled();
+
+        answer(false);
+        mock.keys.next({ key: 'Escape' } as KeyboardEvent);
+        expect(confirm).toHaveBeenCalledTimes(2);
+        answer(false);
+        mock.keys.next({ key: 'Enter' } as KeyboardEvent);
+        mock.backdrop.next({} as MouseEvent);
+        expect(confirm).toHaveBeenCalledTimes(3);
+        expect(mock.ref.close).not.toHaveBeenCalled();
+
+        answer(true);
+        expect(mock.ref.close).toHaveBeenCalledOnceWith(false);
+    });
+
+    it('asks once while the question is open', () => {
+        component.setback = 18;
+        component.close();
+        component.close();
+
+        expect(confirm).toHaveBeenCalledTimes(1);
+    });
+
+    it('counts a change that is undone as no change', () => {
+        component.setback = 18;
+        component.setback = 17;
+        component.close();
+
+        expect(confirm).not.toHaveBeenCalled();
     });
 });

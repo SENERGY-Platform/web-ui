@@ -32,15 +32,20 @@ export class ConfirmDialogComponent {
 
     text: string;
     title: string;
+    cancelLabel: string;
+    confirmLabel: string;
 
     constructor() {
         const data = inject<{
             text: string;
             title: string;
+            labels?: { cancel?: string; confirm?: string };
         }>(MAT_DIALOG_DATA);
 
         this.text = data.text;
         this.title = data.title;
+        this.cancelLabel = data.labels?.cancel ?? 'Cancel';
+        this.confirmLabel = data.labels?.confirm ?? 'OK';
     }
 
     cancel(): void {

@@ -15,7 +15,7 @@
  */
 
 import { AfterViewInit, ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, Injector, Input, OnDestroy, OnInit, ViewChild, afterNextRender, inject } from '@angular/core';
-import { MatButton } from '@angular/material/button';
+import { MatIconButton } from '@angular/material/button';
 import { MatCard, MatCardContent } from '@angular/material/card';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIcon } from '@angular/material/icon';
@@ -54,18 +54,23 @@ import {
     weekSegments,
 } from './shared/heating-schedule.plan';
 import {
+    DetailRow,
     HeatingDeviceValues,
     HeatingValueSource,
     InstanceStatus,
+    ZoneState,
+    batteryText,
+    detailRows,
     instanceStatus,
     lowBatteries,
+    manualLineText,
     manualOverride,
-    manualOverrideText,
     matchValueSources,
     meanRoom,
     readCommands,
     valuesFromResponses,
     zoneHeating,
+    zoneSentence,
 } from './shared/heating-schedule.details';
 import { HeatingScheduleService } from './shared/heating-schedule.service';
 import {
@@ -100,21 +105,28 @@ export interface WeekRow {
     hatches: HatchSpan[];
 }
 
+/** A line below the sentence of a zone row. */
+export interface ZoneLine {
+    kind: 'manual' | 'next' | 'warming' | 'window' | 'battery';
+    icon: string | null;
+    text: string;
+    warn: boolean;
+}
+
 /** A zone as the widget shows it. */
 export interface ZoneView {
     name: string;
-    /** the thermostats of the zone, shortened; the full list is the title */
-    devices: string;
-    devicesTitle: string;
     plan: HeatingPlan;
     /** position in the stored zones list, which the warm-up export keys its rows by */
     planIndex: number;
     /** the thermostats of the zone */
     members: HeatingThermostat[];
-    /** the measured mean when there is one, else the planned target */
-    currentText: string;
-    /** "target 21 °C", only next to a measured value */
-    targetText: string | null;
+    /** the measured mean, or null when no thermostat reports one; never the planned target */
+    roomText: string | null;
+    state: ZoneState;
+    sentence: string;
+    lines: ZoneLine[];
+    details: DetailRow[];
     /** at least one thermostat reports that it is heating */
     heating: boolean;
     nextText: string | null;
@@ -124,7 +136,6 @@ export interface ZoneView {
     /** index into `rows` of the current local weekday */
     todayIndex: number;
     expanded: boolean;
-    batteries: string[];
     manualText: string | null;
     /** the warm-up information; all of it is null for an instance without a warm-up export */
     warmingText: string | null;
@@ -138,8 +149,6 @@ export interface ZoneView {
 const LABEL_MIN_PERCENT = 8;
 const DEVICE_REFRESH_MS = 300000;
 
-const MAX_SHOWN_DEVICES = 3;
-
 const LOAD_ERROR = 'The heating schedule could not be loaded.';
 
 @Component({
@@ -147,7 +156,7 @@ const LOAD_ERROR = 'The heating schedule could not be loaded.';
     templateUrl: './heating-schedule.component.html',
     styleUrls: ['./heating-schedule.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatCard, MatCardContent, MatButton, MatIcon, MatTooltip, WidgetHeaderComponent, WidgetSpinnerComponent, WidgetFooterComponent]
+    imports: [MatCard, MatCardContent, MatIconButton, MatIcon, MatTooltip, WidgetHeaderComponent, WidgetSpinnerComponent, WidgetFooterComponent]
 })
 export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestroy {
     @Input() dashboardId = '';
@@ -194,7 +203,7 @@ export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestro
     private warmups: Array<ZoneWarmup | null> = [];
     private expandedByZone = new Map<number, boolean>();
     /** a toggle by the user wins over the automatic collapse for the rest of the instance */
-    private weekToggled = false;
+    private toggled = false;
     /** set once the content overflowed, so later loads start collapsed instead of flickering */
     private autoCollapsed = false;
     private resizeObserver: ResizeObserver | null = null;
@@ -243,11 +252,19 @@ export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestro
         this.warmupSubscription.unsubscribe();
     }
 
-    toggleWeek(index: number): void {
-        this.weekToggled = true;
+    toggleZone(index: number): void {
+        this.toggled = true;
         const zone = this.zones[index];
         zone.expanded = !zone.expanded;
         this.expandedByZone.set(index, zone.expanded);
+    }
+
+    get statusIcon(): string {
+        return this.status?.kind === 'error' ? 'error_outline' : this.status?.kind === 'starting' ? 'hourglass_empty' : 'check_circle_outline';
+    }
+
+    stateIcon(state: ZoneState): string {
+        return { heating: 'local_fire_department', reached: 'check', idle: 'thermostat', unknown: 'warning_amber' }[state];
     }
 
     get canEditSchedule(): boolean {
@@ -406,18 +423,21 @@ export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestro
             const planned = target(zone.plan, now);
             const ids = zone.members.map((member) => member.deviceId);
             const room = meanRoom(ids, this.values);
-            zone.currentText = temperatureText(room ?? planned);
-            zone.targetText = room === null ? null : 'target ' + temperatureText(planned);
+            zone.roomText = room === null ? null : temperatureText(room);
             zone.heating = zoneHeating(ids, this.values);
             const next = nextSwitch(zone.plan, now);
             zone.nextText = next === null ? null : nextSwitchText(next, now);
             zone.todayIndex = parts.weekday;
             zone.nowPercent = (parts.minute / 1440) * 100;
             zone.todayRow = daySegmentsBars(zone.plan, parts.weekday);
-            zone.batteries = lowBatteries(zone.members, this.values).map((low) => low.label + ' ' + low.percent + ' %');
             const manual = manualOverride(planned, ids, this.values, now, lastSwitch(zone.plan, now));
-            zone.manualText = manual === null ? null : manualOverrideText(manual, next, now);
+            zone.manualText = manual === null ? null : manualLineText(manual, next, now);
+            const sentence = zoneSentence(room, planned, manual, zone.heating);
+            zone.state = sentence.state;
+            zone.sentence = sentence.text;
+            zone.details = detailRows(planned, next, now, zone.members, this.values);
             this.updateWarmup(zone, index, planned, now, parts.day);
+            zone.lines = zoneLines(zone, lowBatteries(zone.members, this.values));
         }
         this.stationText = this.warmupExport === null ? null : stationLine(this.warmups);
         this.infoText = infoText(
@@ -430,10 +450,10 @@ export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestro
         afterNextRender(() => this.fitWeeks(), { injector: this.injector });
     }
 
-    /** Collapses the weeks when the content overflows the tile, unless the user has chosen. */
+    /** Collapses the details when the content overflows the tile, unless the user has chosen. */
     private fitWeeks(): void {
         const container = this.scrollContainer?.nativeElement;
-        if (this.weekToggled || container === undefined || container.scrollHeight <= container.clientHeight) {
+        if (this.toggled || container === undefined || container.scrollHeight <= container.clientHeight) {
             return;
         }
         const expanded = this.zones.filter((zone) => zone.expanded);
@@ -502,31 +522,23 @@ function editorNote(document: HeatingZoneDocument): string | null {
     return null;
 }
 
-/** "Bath, Kitchen, Hall and 2 more" */
-function deviceSummary(labels: string[]): string {
-    if (labels.length <= MAX_SHOWN_DEVICES) {
-        return labels.join(', ');
-    }
-    return labels.slice(0, MAX_SHOWN_DEVICES).join(', ') + ' and ' + (labels.length - MAX_SHOWN_DEVICES) + ' more';
-}
-
 function zoneView(zone: ResolvedZone, expanded: boolean): ZoneView {
     return {
         name: zone.name,
-        devices: deviceSummary(zone.labels),
-        devicesTitle: zone.labels.join(', '),
         plan: zone.plan,
         planIndex: zone.index,
         members: zone.devices.map((deviceId, i) => ({ deviceId, label: zone.labels[i] })),
-        currentText: '',
-        targetText: null,
+        roomText: null,
+        state: 'unknown',
+        sentence: '',
+        lines: [],
+        details: [],
         heating: false,
         nextText: null,
         todayRow: [],
         nowPercent: 0,
         todayIndex: 0,
         expanded,
-        batteries: [],
         manualText: null,
         warmingText: null,
         windowText: null,
@@ -534,6 +546,26 @@ function zoneView(zone: ResolvedZone, expanded: boolean): ZoneView {
         todayHatches: [],
         rows: buildRows(zone.plan),
     };
+}
+
+/** The manual override, else the next switch, then the warm-up lines and the low batteries. */
+function zoneLines(zone: ZoneView, low: Array<{ label: string; percent: number }>): ZoneLine[] {
+    const lines: ZoneLine[] = [];
+    if (zone.manualText !== null) {
+        lines.push({ kind: 'manual', icon: 'pan_tool_alt', text: zone.manualText, warn: false });
+    } else if (zone.nextText !== null) {
+        lines.push({ kind: 'next', icon: null, text: zone.nextText, warn: false });
+    }
+    if (zone.warmingText !== null) {
+        lines.push({ kind: 'warming', icon: 'trending_up', text: zone.warmingText, warn: false });
+    }
+    if (zone.windowText !== null) {
+        lines.push({ kind: 'window', icon: null, text: zone.windowText, warn: false });
+    }
+    for (const battery of low) {
+        lines.push({ kind: 'battery', icon: 'battery_alert', text: batteryText(battery), warn: true });
+    }
+    return lines;
 }
 
 function buildRows(plan: HeatingPlan): WeekRow[] {

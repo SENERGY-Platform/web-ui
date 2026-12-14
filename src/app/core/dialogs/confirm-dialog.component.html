@@ -19,6 +19,6 @@
 <mat-dialog-content>{{text}}</mat-dialog-content>
 
 <mat-dialog-actions>
-    <button matButton="outlined" (click)="cancel()">Cancel</button>
-    <button matButton="filled" (click)="delete()">OK</button>
+    <button matButton="outlined" (click)="cancel()">{{cancelLabel}}</button>
+    <button matButton="filled" (click)="delete()">{{confirmLabel}}</button>
 </mat-dialog-actions>

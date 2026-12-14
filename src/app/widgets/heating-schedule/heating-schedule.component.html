@@ -34,74 +34,89 @@
           }
         }
 
-        @if (status) {
-          <div class="status-row">
-            <span class="pill" [class]="'pill status-' + status.kind" [title]="status.title ?? ''">{{ status.text }}</span>
+        @if (status || canEditSchedule) {
+          <div class="header-row">
+            <span class="instance-name">{{ instance?.name }}</span>
+            @if (status) {
+              <span class="status" [class]="'status status-' + status.kind" [title]="status.title ?? status.text">
+                <mat-icon class="status-icon" aria-hidden="true">{{ statusIcon }}</mat-icon>
+                <span class="status-text">{{ status.text }}</span>
+              </span>
+            }
+            @if (canEditSchedule) {
+              <button mat-icon-button class="edit-schedule" matTooltip="Edit plan" aria-label="Edit plan" (click)="editSchedule()">
+                <mat-icon aria-hidden="true">edit</mat-icon>
+              </button>
+            }
           </div>
         }
 
         @for (zone of zones; track $index; let zoneIndex = $index) {
           <div class="zone">
-            @if (document && !document.legacy) {
-              <div class="zone-name">{{ zone.name }}</div>
-              <div class="zone-devices" [title]="zone.devicesTitle">{{ zone.devices }}</div>
-            }
-            @if (zone.batteries.length > 0) {
-              <div class="batteries">
-                @for (battery of zone.batteries; track battery) {
-                  <span class="battery"><mat-icon class="battery-icon" aria-hidden="true">battery_alert</mat-icon>{{ battery }}</span>
-                }
-              </div>
-            }
-            <div class="now">
-              <div class="current-row">
-                <div class="current">{{ zone.currentText }}</div>
-                @if (zone.targetText) {
-                  <div class="target">{{ zone.targetText }}</div>
-                }
-                @if (zone.heating) {
-                  <span class="pill heating"><mat-icon class="heating-icon" aria-hidden="true">local_fire_department</mat-icon>Heating</span>
-                }
-              </div>
-              @if (zone.nextText) {
-                <div class="next">{{ zone.nextText }}</div>
+            <button type="button" class="zone-row" (click)="toggleZone(zoneIndex)" [attr.aria-expanded]="zone.expanded"
+              [attr.aria-label]="(zone.expanded ? 'Hide details' : 'Show details') + (document && !document.legacy ? ' of ' + zone.name : '')">
+              @if (document && !document.legacy) {
+                <span class="zone-head">
+                  <span class="zone-name">{{ zone.name }}</span>
+                  <mat-icon class="chevron" aria-hidden="true">{{ zone.expanded ? 'expand_less' : 'expand_more' }}</mat-icon>
+                </span>
               }
-              @if (zone.windowText) {
-                <div class="next window-text">{{ zone.windowText }}</div>
-              }
-              @if (zone.warmingText || zone.manualText) {
-                <div class="pills">
-                  @if (zone.warmingText) {
-                    <span class="pill warming">{{ zone.warmingText }}</span>
+              <span class="zone-main">
+                <span class="current" [class.muted]="zone.roomText === null">{{ zone.roomText ?? '–' }}</span>
+                <mat-icon class="state-icon" [class]="'state-icon state-' + zone.state" aria-hidden="true">{{ stateIcon(zone.state) }}</mat-icon>
+                <span class="sentence">{{ zone.sentence }}</span>
+                @if (!(document && !document.legacy)) {
+                  <mat-icon class="chevron" aria-hidden="true">{{ zone.expanded ? 'expand_less' : 'expand_more' }}</mat-icon>
+                }
+              </span>
+              @for (line of zone.lines; track $index) {
+                <span class="line" [class]="'line line-' + line.kind" [class.warn]="line.warn">
+                  @if (line.icon) {
+                    <mat-icon class="line-icon" aria-hidden="true">{{ line.icon }}</mat-icon>
                   }
-                  @if (zone.manualText) {
-                    <span class="pill status-warning manual">{{ zone.manualText }}</span>
-                  }
-                </div>
+                  <span class="line-text">{{ line.text }}</span>
+                </span>
               }
-            </div>
-
-            <div class="day today">
-              <span class="day-name emphasized">Today</span>
-              <div class="bar bar-today">
-                @for (segment of zone.todayRow; track $index) {
-                  <div class="segment" [style.left.%]="segment.left" [style.width.%]="segment.width"
-                    [style.background-color]="segment.color" [style.color]="segmentTextColor" [title]="segment.title">{{ segment.label }}</div>
-                }
-                @for (hatch of zone.todayHatches; track $index) {
-                  <div class="hatch" [style.left.%]="hatch.left" [style.width.%]="hatch.width"
-                    [style.--hatch-color]="hatch.color" [style.opacity]="hatch.opacity" [title]="hatch.title"></div>
-                }
-                <div class="now-marker" [style.left.%]="zone.nowPercent"></div>
-              </div>
-            </div>
-
-            <button type="button" class="week-toggle" (click)="toggleWeek(zoneIndex)"
-              [attr.aria-expanded]="zone.expanded" [attr.aria-label]="zone.expanded ? 'Hide week' : 'Show week'">
-              <mat-icon aria-hidden="true">{{ zone.expanded ? 'expand_less' : 'expand_more' }}</mat-icon>
+              @if (!zone.expanded) {
+                <span class="bar bar-strip">
+                  @for (segment of zone.todayRow; track $index) {
+                    <span class="segment" [style.left.%]="segment.left" [style.width.%]="segment.width"
+                      [style.background-color]="segment.color"></span>
+                  }
+                  @for (hatch of zone.todayHatches; track $index) {
+                    <span class="hatch" [style.left.%]="hatch.left" [style.width.%]="hatch.width"
+                      [style.--hatch-color]="hatch.color" [style.opacity]="hatch.opacity"></span>
+                  }
+                  <span class="now-marker" [style.left.%]="zone.nowPercent"></span>
+                </span>
+              }
             </button>
 
             @if (zone.expanded) {
+              <div class="details">
+                @for (row of zone.details; track $index) {
+                  <div class="detail-row">
+                    <span class="detail-label">{{ row.label }}</span>
+                    <span class="detail-value">{{ row.value }}</span>
+                  </div>
+                }
+              </div>
+
+              <div class="day today">
+                <span class="day-name emphasized">Today</span>
+                <div class="bar bar-today">
+                  @for (segment of zone.todayRow; track $index) {
+                    <div class="segment" [style.left.%]="segment.left" [style.width.%]="segment.width"
+                      [style.background-color]="segment.color" [style.color]="segmentTextColor" [title]="segment.title">{{ segment.label }}</div>
+                  }
+                  @for (hatch of zone.todayHatches; track $index) {
+                    <div class="hatch" [style.left.%]="hatch.left" [style.width.%]="hatch.width"
+                      [style.--hatch-color]="hatch.color" [style.opacity]="hatch.opacity" [title]="hatch.title"></div>
+                  }
+                  <div class="now-marker" [style.left.%]="zone.nowPercent"></div>
+                </div>
+              </div>
+
               <div class="week">
                 @for (row of zone.rows; track row.name; let dayIndex = $index) {
                   <div class="day">
@@ -138,18 +153,13 @@
           <div class="message">{{ editorNote }}</div>
         }
 
-        @if (zones.length > 0 || canEditSchedule) {
+        @if (zones.length > 0) {
           <div class="edit-row">
-            @if (canEditSchedule) {
-              <button mat-stroked-button class="edit-schedule" (click)="editSchedule()">Edit schedule</button>
-            }
-            @if (zones.length > 0) {
-              <div class="legend" aria-label="Colour scale from 16 to 22 °C">
-                <span>16 °C</span>
-                <span class="legend-strip"></span>
-                <span>22 °C</span>
-              </div>
-            }
+            <div class="legend" aria-label="Colour scale from 16 to 22 °C">
+              <span>16 °C</span>
+              <span class="legend-strip"></span>
+              <span>22 °C</span>
+            </div>
             @if (infoText) {
               <mat-icon class="info-icon" [matTooltip]="infoText" matTooltipClass="heating-info-tooltip"
                 aria-label="Warm-up and weather station details" role="img" tabindex="0">info_outline</mat-icon>

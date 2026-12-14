@@ -205,9 +205,60 @@ export function manualOverride(planned: number, deviceIds: string[], values: Map
     return { temperature: deviating.size === 1 ? [...deviating][0] / 10 : null };
 }
 
-/** "Manual 23 °C until 22:00"; without the value when the devices differ, without the time when there is no next switch. */
-export function manualOverrideText(override: ManualOverride, next: HeatingSwitch | null, nowUtcMs: number): string {
-    return 'Manual' + (override.temperature === null ? '' : ' ' + temperatureText(override.temperature)) + (next === null ? '' : ' until ' + switchTimeText(next.at, nowUtcMs));
+/** "Set by hand, back to plan at 22:00"; the set points are named in the details when they differ, and without a next switch there is no way back. */
+export function manualLineText(override: ManualOverride, next: HeatingSwitch | null, nowUtcMs: number): string {
+    return (override.temperature === null ? 'Thermostats set by hand' : 'Set by hand') + (next === null ? '' : ', back to plan at ' + switchTimeText(next.at, nowUtcMs));
+}
+
+export type ZoneState = 'heating' | 'reached' | 'idle' | 'unknown';
+
+/** What a zone does right now. The target is the set point someone chose by hand, else the plan; "reached" is within 0.5 degrees, compared in tenths. */
+export function zoneSentence(room: number | null, planned: number, manual: ManualOverride | null, heating: boolean): { state: ZoneState; text: string } {
+    const goal = manual?.temperature ?? planned;
+    const target = temperatureText(goal);
+    if (room === null) {
+        return { state: 'unknown', text: 'No room temperature, plan ' + temperatureText(planned) };
+    }
+    if (heating) {
+        return { state: 'heating', text: 'Heating to ' + target };
+    }
+    if (Math.abs(Math.round(room * 10) - Math.round(goal * 10)) <= OVERRIDE_TENTHS) {
+        return { state: 'reached', text: 'Target ' + target + ' reached' };
+    }
+    return { state: 'idle', text: 'Target ' + target };
+}
+
+export interface DetailRow {
+    label: string;
+    value: string;
+}
+
+/** The plan now, the next switch when there is one, and what each thermostat measures and is set to; a missing value is named. */
+export function detailRows(
+    planned: number,
+    next: HeatingSwitch | null,
+    nowUtcMs: number,
+    devices: Array<{ deviceId: string; label: string }>,
+    values: Map<string, HeatingDeviceValues>,
+): DetailRow[] {
+    const rows: DetailRow[] = [{ label: 'Plan now', value: temperatureText(planned) }];
+    if (next !== null) {
+        rows.push({ label: 'Next', value: temperatureText(next.temperature) + ' at ' + switchTimeText(next.at, nowUtcMs) });
+    }
+    for (const device of devices) {
+        const reported = values.get(device.deviceId);
+        const parts = [reported?.room === undefined ? 'no temperature' : temperatureText(reported.room)];
+        if (reported?.target !== undefined) {
+            parts.push('set to ' + temperatureText(reported.target));
+        }
+        rows.push({ label: device.label, value: parts.join(', ') });
+    }
+    return rows;
+}
+
+/** "Hall battery 12 %" */
+export function batteryText(low: LowBattery): string {
+    return low.label + ' battery ' + low.percent + ' %';
 }
 
 export type InstanceStatusKind = 'error' | 'starting' | 'running';
@@ -227,5 +278,5 @@ export function instanceStatus(instance: Pick<SmartServiceInstanceModel, 'ready'
         const long = instance.error.length > MAX_ERROR_LENGTH;
         return { kind: 'error', text: long ? instance.error.slice(0, MAX_ERROR_LENGTH - 1).trimEnd() + '…' : instance.error, title: long ? instance.error : null };
     }
-    return instance.ready === false ? { kind: 'starting', text: 'Starting', title: null } : { kind: 'running', text: 'Running', title: null };
+    return instance.ready === false ? { kind: 'starting', text: 'Starting', title: null } : { kind: 'running', text: 'On', title: null };
 }

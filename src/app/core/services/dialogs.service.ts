@@ -44,13 +44,15 @@ export class DialogsService {
         return this.dialog.open(DeleteDialogComponent, dialogConfig);
     }
 
-    openConfirmDialog(title: string, text: string): MatDialogRef<ConfirmDialogComponent, boolean> {
+    /** `labels` replace the texts of the Cancel and OK buttons; Cancel is also what the close icon does. */
+    openConfirmDialog(title: string, text: string, labels?: { cancel?: string; confirm?: string }): MatDialogRef<ConfirmDialogComponent, boolean> {
         const dialogConfig = new MatDialogConfig();
         Object.assign(dialogConfig, dialogSize('s'));
         dialogConfig.autoFocus = true;
         dialogConfig.data = {
             text,
             title,
+            ...(labels === undefined ? {} : { labels }),
         };
 
         return this.dialog.open(ConfirmDialogComponent, dialogConfig);

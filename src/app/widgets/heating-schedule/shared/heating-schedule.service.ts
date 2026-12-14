@@ -99,7 +99,7 @@ export class HeatingScheduleService {
             if (updated === null) {
                 return false;
             }
-            snackSuccess(this.snackBar, 'Heating schedule saved.');
+            snackSuccess(this.snackBar, 'Heating plan saved. The heating control restarts.');
             return true;
         }));
     }

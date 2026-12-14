@@ -337,3 +337,54 @@ export function temperatureColor(temperature: number): string {
     const warm = channels(WARM_COLOR);
     return '#' + cold.map((value, i) => Math.round(value + (warm[i] - value) * fraction).toString(16).padStart(2, '0')).join('').toUpperCase();
 }
+
+/** "Mon to Fri", "Sat, Sun", "Mon to Wed, Fri" or "Every day"; runs of three days and more are joined. */
+export function daysText(days: number[]): string {
+    const sorted = [...new Set(days)].sort((a, b) => a - b);
+    if (sorted.length === 7) {
+        return 'Every day';
+    }
+    const parts: string[] = [];
+    for (let i = 0; i < sorted.length;) {
+        let j = i;
+        while (j + 1 < sorted.length && sorted[j + 1] === sorted[j] + 1) {
+            j++;
+        }
+        if (j - i >= 2) {
+            parts.push(WEEKDAY_NAMES[sorted[i]] + ' to ' + WEEKDAY_NAMES[sorted[j]]);
+        } else {
+            for (let k = i; k <= j; k++) {
+                parts.push(WEEKDAY_NAMES[sorted[k]]);
+            }
+        }
+        i = j + 1;
+    }
+    return parts.length === 0 ? 'No day' : parts.join(', ');
+}
+
+/** The minute ranges the window covers on `weekday`; a window past midnight reaches into the next weekday. */
+function rangesOn(window: HeatingWindow, weekday: number): Array<[number, number]> {
+    const from = minutesOf(window.from) as number;
+    const to = minutesOf(window.to) as number;
+    const listed = window.weekdays.includes(weekday);
+    const before = window.weekdays.includes((weekday + 6) % 7);
+    if (from === to) {
+        return listed ? [[0, 1440]] : [];
+    }
+    if (from < to) {
+        return listed ? [[from, to]] : [];
+    }
+    const ranges: Array<[number, number]> = [];
+    if (listed) {
+        ranges.push([from, 1440]);
+    }
+    if (before) {
+        ranges.push([0, to]);
+    }
+    return ranges;
+}
+
+/** The weekdays on which `window` shares time with one of `others`; ranges that only touch do not overlap. */
+export function overlapDays(window: HeatingWindow, others: HeatingWindow[]): number[] {
+    return ALL_DAYS.filter((weekday) => rangesOn(window, weekday).some(([from, to]) => others.some((other) => rangesOn(other, weekday).some(([otherFrom, otherTo]) => from < otherTo && otherFrom < to))));
+}

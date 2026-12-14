@@ -16,11 +16,14 @@
 
 import {
     HeatingPlanError,
+    HeatingWindow,
     countdownText,
     daySegments,
+    daysText,
     lastSwitch,
     nextSwitch,
     nextSwitchText,
+    overlapDays,
     parseHeatingPlan,
     serialiseSchedule,
     target,
@@ -132,5 +135,26 @@ describe('heating schedule plan', () => {
         expect(temperatureColor(22)).toBe('#FF8A3D');
         expect(temperatureColor(30)).toBe('#FF8A3D');
         expect(temperatureColor(19)).toBe('#B2A09A');
+    });
+});
+
+describe('heating schedule window texts', () => {
+    const window = (weekdays: number[], from: string, to: string): HeatingWindow => ({ weekdays, from, to, temperature: 20 });
+
+    it('reads weekdays as runs', () => {
+        expect(daysText([0, 1, 2, 3, 4])).toBe('Mon to Fri');
+        expect(daysText([6, 5])).toBe('Sat, Sun');
+        expect(daysText([0, 1, 2, 4])).toBe('Mon to Wed, Fri');
+        expect(daysText([0, 1, 2, 3, 4, 5, 6])).toBe('Every day');
+        expect(daysText([])).toBe('No day');
+        expect(daysText([2, 2, 3])).toBe('Wed, Thu');
+    });
+
+    it('finds the days on which windows share time, also past midnight', () => {
+        expect(overlapDays(window([0, 1], '06:00', '08:00'), [window([1, 2], '07:30', '10:00')])).toEqual([1]);
+        expect(overlapDays(window([0], '06:00', '08:00'), [window([0], '08:00', '10:00')])).toEqual([]);
+        expect(overlapDays(window([6], '00:00', '01:00'), [window([5], '22:00', '01:00')])).toEqual([6]);
+        expect(overlapDays(window([3], '10:00', '11:00'), [window([0, 1, 2, 3, 4, 5, 6], '00:00', '00:00')])).toEqual([3]);
+        expect(overlapDays(window([0], '06:00', '08:00'), [])).toEqual([]);
     });
 });

@@ -56,6 +56,11 @@ describe('DialogsService', () => {
         expect(config.data).toEqual({ title: 'Title', text: 'Text' });
     });
 
+    it('passes custom button labels of the confirm dialog on', () => {
+        service.openConfirmDialog('Title', 'Text', { cancel: 'Keep editing', confirm: 'Discard' });
+        expect(open.calls.mostRecent().args[1].data).toEqual({ title: 'Title', text: 'Text', labels: { cancel: 'Keep editing', confirm: 'Discard' } });
+    });
+
     it('opens the input dialog with autoFocus, title, fields and required', () => {
         const fields = { name: 'a' };
         service.openInputDialog('Title', fields, ['name']);

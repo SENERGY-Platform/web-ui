@@ -151,6 +151,18 @@ describe('HeatingScheduleService.saveSchedule', () => {
         expect(instances.updateInstanceParameters).not.toHaveBeenCalled();
     });
 
+    it('says that the plan was saved and that the control restarts, and says nothing after a failed write', () => {
+        const open = TestBed.inject(MatSnackBar).open as jasmine.Spy;
+        releases.getReleaseParameters.and.returnValue(of(releaseParameters()));
+        instances.updateInstanceParameters.and.returnValue(of(null));
+        service.saveSchedule('inst-1', '{"windows":[]}', 17).subscribe();
+        expect(open).not.toHaveBeenCalled();
+
+        instances.updateInstanceParameters.and.returnValue(of(instance));
+        service.saveSchedule('inst-1', '{"windows":[]}', 17).subscribe();
+        expect(open).toHaveBeenCalledOnceWith('Heating plan saved. The heating control restarts.', undefined, { duration: 2000 });
+    });
+
     it('reports a failed write as not saved', () => {
         releases.getReleaseParameters.and.returnValue(of(releaseParameters()));
         instances.updateInstanceParameters.and.returnValue(of(null));

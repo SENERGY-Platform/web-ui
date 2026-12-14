@@ -27,15 +27,18 @@ import {
     READING_ASPECT,
     TARGET_ASPECT,
     TEMPERATURE_FUNCTION,
+    batteryText,
+    detailRows,
     instanceStatus,
     lowBatteries,
     manualOverride,
-    manualOverrideText,
+    manualLineText,
     matchValueSources,
     meanRoom,
     readCommands,
     valuesFromResponses,
     zoneHeating,
+    zoneSentence,
 } from './heating-schedule.details';
 
 const variable = (functionId: string, aspectIds: string[], sub: unknown[] = []) => ({ function_id: functionId, aspect_ids: aspectIds, sub_content_variables: sub, is_void: false, serialization_options: [] });
@@ -222,12 +225,66 @@ describe('heating schedule device details', () => {
             expect(manualOverride(21, ['x'], point(23), now, null)).toBeNull();
         });
 
-        it('words the pill with value and end time as available', () => {
+        it('words the line with the way back to the plan as available', () => {
             const next = { at: Date.parse('2026-11-10T21:00:00Z'), temperature: 17 };
 
-            expect(manualOverrideText({ temperature: 23 }, next, now)).toBe('Manual 23 °C until 22:00');
-            expect(manualOverrideText({ temperature: null }, next, now)).toBe('Manual until 22:00');
-            expect(manualOverrideText({ temperature: 23 }, null, now)).toBe('Manual 23 °C');
+            expect(manualLineText({ temperature: 23 }, next, now)).toBe('Set by hand, back to plan at 22:00');
+            expect(manualLineText({ temperature: null }, next, now)).toBe('Thermostats set by hand, back to plan at 22:00');
+            expect(manualLineText({ temperature: 23 }, null, now)).toBe('Set by hand');
+            expect(manualLineText({ temperature: null }, null, now)).toBe('Thermostats set by hand');
+        });
+    });
+
+    describe('zone sentence', () => {
+        it('says what the zone does, in the order no reading, heating, reached, idle', () => {
+            expect(zoneSentence(null, 22, null, true)).toEqual({ state: 'unknown', text: 'No room temperature, plan 22 °C' });
+            expect(zoneSentence(20, 22, null, true)).toEqual({ state: 'heating', text: 'Heating to 22 °C' });
+            expect(zoneSentence(21.5, 22, null, false)).toEqual({ state: 'reached', text: 'Target 22 °C reached' });
+            expect(zoneSentence(20, 22, null, false)).toEqual({ state: 'idle', text: 'Target 22 °C' });
+        });
+
+        it('takes the common set point of a manual override as target and the plan when the devices differ', () => {
+            expect(zoneSentence(20, 22, { temperature: 23 }, true).text).toBe('Heating to 23 °C');
+            expect(zoneSentence(23, 22, { temperature: 23 }, false).text).toBe('Target 23 °C reached');
+            expect(zoneSentence(20, 22, { temperature: null }, false).text).toBe('Target 22 °C');
+        });
+
+        it('counts a distance of exactly 0.5 degrees as reached, also where floats drift', () => {
+            expect(zoneSentence(21.5, 22, null, false).state).toBe('reached');
+            expect(zoneSentence(22.5, 22, null, false).state).toBe('reached');
+            expect(zoneSentence(21.4, 22, null, false).state).toBe('idle');
+            expect(zoneSentence(22.3, 21.8, null, false).state).toBe('reached');
+        });
+    });
+
+    describe('detail rows', () => {
+        const now = Date.parse('2026-11-10T20:00:00Z');
+        const devices = [{ deviceId: 'a', label: 'Hall' }, { deviceId: 'b', label: 'Bath' }, { deviceId: 'c', label: 'Loft' }];
+        const values = new Map<string, HeatingDeviceValues>([['a', { room: 20.8, target: 23 }], ['b', { target: 19 }], ['c', { room: 21 }]]);
+
+        it('lists the plan, the next switch and one row per thermostat with what is missing named', () => {
+            const next = { at: Date.parse('2026-11-10T21:00:00Z'), temperature: 17 };
+
+            expect(detailRows(21, next, now, devices, values)).toEqual([
+                { label: 'Plan now', value: '21 °C' },
+                { label: 'Next', value: '17 °C at 22:00' },
+                { label: 'Hall', value: '20.8 °C, set to 23 °C' },
+                { label: 'Bath', value: 'no temperature, set to 19 °C' },
+                { label: 'Loft', value: '21 °C' },
+            ]);
+        });
+
+        it('leaves the next row out without a next switch and names a thermostat that reported nothing', () => {
+            expect(detailRows(21, null, now, [{ deviceId: 'x', label: 'Gone' }], values)).toEqual([
+                { label: 'Plan now', value: '21 °C' },
+                { label: 'Gone', value: 'no temperature' },
+            ]);
+        });
+    });
+
+    describe('battery text', () => {
+        it('names the thermostat and the level', () => {
+            expect(batteryText({ label: 'Hall', percent: 12 })).toBe('Hall battery 12 %');
         });
     });
 
@@ -236,7 +293,7 @@ describe('heating schedule device details', () => {
             expect(instanceStatus({ ready: true, error: 'boom' })).toEqual({ kind: 'error', text: 'boom', title: null });
             expect(instanceStatus({ ready: false, error: 'boom' }).kind).toBe('error');
             expect(instanceStatus({ ready: false, error: null })).toEqual({ kind: 'starting', text: 'Starting', title: null });
-            expect(instanceStatus({ ready: true })).toEqual({ kind: 'running', text: 'Running', title: null });
+            expect(instanceStatus({ ready: true })).toEqual({ kind: 'running', text: 'On', title: null });
         });
 
         it('shortens a long error and keeps the full text as title', () => {
