@@ -25,10 +25,17 @@ import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { Clipboard } from '@angular/cdk/clipboard';
 
 import { FlowDesignerComponent } from './flow-designer.component';
+import { AuthorizationService } from '../../../core/services/authorization.service';
+import { AuthorizationServiceMock } from '../../../core/services/authorization.service.mock';
 import { DiagramEditorComponent } from '../diagram-editor/diagram-editor.component';
 import { OperatorModel } from '../operator-repo/shared/operator.model';
 import { environment } from '../../../../environments/environment';
 import { adderFlow, edgeCaseFlow, estimatorFlow, localFlow } from './testing/stored-flows';
+import { of } from 'rxjs';
+import { DialogsService } from '../../../core/services/dialogs.service';
+import { EditorDraft, editorDraftKey } from '../../processes/designer/bpmn-js/editor-draft';
+import { clearEditorDrafts } from '../../../../testing/editor-drafts';
+import { until } from '../../../../testing/bpmn-modeler';
 
 type StoredFlow = typeof adderFlow | typeof estimatorFlow | typeof localFlow | typeof edgeCaseFlow;
 
@@ -156,6 +163,7 @@ describe('FlowDesignerComponent with the diagram editor', () => {
                 { provide: ActivatedRoute, useValue: { snapshot: { paramMap: { get: () => routeId } } } },
                 provideHttpClient(withInterceptorsFromDi()),
                 provideHttpClientTesting(),
+                { provide: AuthorizationService, useClass: AuthorizationServiceMock },
             ],
         }).compileComponents();
     }));
@@ -527,5 +535,75 @@ describe('FlowDesignerComponent with the diagram editor', () => {
 
         expect(rows.length).toBe(operatorsOf(localFlow).length);
         expect(rows[0].textContent).toContain(operatorsOf(localFlow)[0].name!);
+    });
+
+    /*
+     * SNRGY-3355, see the process designer spec. The first page is not destroyed before the second one opens, as the
+     * login redirect of keycloak-js gives Angular no chance to.
+     */
+    // a flow whose nodes carry versions: one without loads as version 0 and is offered an operator update on every open
+    describe('draft across a page load', () => {
+        const stored = () => new EditorDraft<any>(editorDraftKey('test', 'flow', edgeCaseFlow._id)).read();
+
+        beforeEach(clearEditorDrafts);
+        afterEach(clearEditorDrafts);
+
+        function rename(text: string) {
+            const input = Array.from(fixture.nativeElement.querySelectorAll('mat-form-field') as NodeListOf<HTMLElement>)
+                .find((field) => field.querySelector('mat-label')?.textContent === 'Name')!.querySelector('input')!;
+            input.value = text;
+            input.dispatchEvent(new Event('input'));
+            fixture.detectChanges();
+        }
+
+        async function editAndLoseThePage(): Promise<ComponentFixture<FlowDesignerComponent>> {
+            await open(edgeCaseFlow);
+            expect(stored()).toBeNull();
+            rename('renamed before the login');
+            component.diagram['graph'].getCell(edgeCaseFlow.model.cells[1].id).remove();
+            return fixture;
+        }
+
+        it('keeps the form and the graph while there are unsaved edits', async () => {
+            const before = await editAndLoseThePage();
+
+            const draft = stored();
+            expect(draft.name).toBe('renamed before the login');
+            expect(draft.model.cells.map((c: any) => c.id)).toEqual([edgeCaseFlow.model.cells[0].id]);
+            before.destroy();
+        });
+
+        it('offers the edits after the page was loaded anew, and saves them', async () => {
+            const before = await editAndLoseThePage();
+            const confirm = spyOn(TestBed.inject(DialogsService), 'openConfirmDialog').and.returnValue({ afterClosed: () => of(true) } as any);
+
+            await open(edgeCaseFlow);
+            // the restore empties the loaded graph and fills it again through promises the fixture does not wait for
+            await until(() => graphCells().length === 1);
+
+            expect(confirm).toHaveBeenCalledTimes(1);
+            expect(component.flow.name).toBe('renamed before the login');
+            expect(graphCells().map((c) => c.id)).toEqual([edgeCaseFlow.model.cells[0].id]);
+            expect(component.unsaved.dirty).toBeTrue();
+
+            const saved = save();
+            expect(saved.name).toBe('renamed before the login');
+            expect(saved.model.cells.map((c: any) => c.id)).toEqual([edgeCaseFlow.model.cells[0].id]);
+            expect(stored()).toBeNull();
+            before.destroy();
+        });
+
+        it('shows the stored flow when the edits are not restored', async () => {
+            const before = await editAndLoseThePage();
+            spyOn(TestBed.inject(DialogsService), 'openConfirmDialog').and.returnValue({ afterClosed: () => of(false) } as any);
+
+            await open(edgeCaseFlow);
+
+            expect(component.flow.name).toBe(edgeCaseFlow.name);
+            expect(graphCells().length).toBe(edgeCaseFlow.model.cells.length);
+            expect(component.unsaved.dirty).toBeFalse();
+            expect(stored()).toBeNull();
+            before.destroy();
+        });
     });
 });

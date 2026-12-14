@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { Component, AfterViewInit, ViewChild, ChangeDetectionStrategy, ChangeDetectorRef, inject } from '@angular/core';
+import { Component, AfterViewInit, OnDestroy, ViewChild, ChangeDetectionStrategy, ChangeDetectorRef, inject } from '@angular/core';
 import {IOModel, OperatorModel} from '../operator-repo/shared/operator.model';
 import {FlowRepoService} from '../flow-repo/shared/flow-repo.service';
 import {ActivatedRoute, Router} from '@angular/router';
@@ -24,7 +24,7 @@ import {DiagramEditorComponent} from '../diagram-editor/diagram-editor.component
 import {MatSnackBar} from '@angular/material/snack-bar';
 import {DialogData, FlowUpdateDialogComponent} from './update-dialog/flow-update-dialog.component';
 import {MatDialog} from '@angular/material/dialog';
-import {CellModel} from '../diagram-editor/shared/diagram.model';
+import {CellModel, DiagramModel} from '../diagram-editor/shared/diagram.model';
 import { SpinnerComponent } from '../../../core/components/spinner/spinner.component';
 import { MatIcon } from '@angular/material/icon';
 import { MatFormField, MatLabel, MatError } from '@angular/material/form-field';
@@ -37,12 +37,23 @@ import { DatePipe } from '@angular/common';
 import { PageHeaderComponent } from '../../../core/components/page-header/page-header.component';
 import { FormSectionComponent } from '../../../core/components/form-section/form-section.component';
 import { UnsavedChanges } from '../../processes/designer/bpmn-js/unsaved-changes';
+import { EditorDraft, editorDraftKey, offerDraft } from '../../processes/designer/bpmn-js/editor-draft';
+import { DialogsService } from '../../../core/services/dialogs.service';
+import { AuthorizationService } from '../../../core/services/authorization.service';
+import { lastValueFrom } from 'rxjs';
 import { snackSuccess } from 'src/app/core/services/snack-bar-messages';
 import { dialogSize } from '../../../core/dialog-size';
 import {newerVersionLabel, portNames, resolveVersionData} from '../operator-repo/shared/operator-version';
 import {OperatorVersionDialogComponent, OperatorVersionDialogResult} from './version-dialog/operator-version-dialog.component';
 
 type NodeSource = Pick<OperatorModel, 'image' | 'inputs' | 'outputs' | 'config_values'>;
+
+/** What a draft keeps of a flow: the graph as the editor holds it, and the fields of the form. */
+interface FlowDraft {
+    name: string;
+    description: string | undefined;
+    model: DiagramModel;
+}
 
 @Component({
     selector: 'senergy-flow-designer',
@@ -51,7 +62,7 @@ type NodeSource = Pick<OperatorModel, 'image' | 'inputs' | 'outputs' | 'config_v
     changeDetection: ChangeDetectionStrategy.Eager,
     imports: [SpinnerComponent, MatIcon, MatFormField, MatLabel, MatInput, FormsModule, MatError, MatErrorMessagesDirective, DiagramEditorComponent, MatTooltip, MatButton, MatIconButton, DatePipe, PageHeaderComponent, FormSectionComponent]
 })
-export class FlowDesignerComponent implements AfterViewInit {
+export class FlowDesignerComponent implements AfterViewInit, OnDestroy {
     private route = inject(ActivatedRoute);
     private router = inject(Router);
     private operatorRepoService = inject(OperatorRepoService);
@@ -59,6 +70,8 @@ export class FlowDesignerComponent implements AfterViewInit {
     snackBar = inject(MatSnackBar);
     dialog = inject(MatDialog);
     private changeDetectorRef = inject(ChangeDetectorRef);
+    private dialogs = inject(DialogsService);
+    private auth = inject(AuthorizationService);
 
 
     @ViewChild(DiagramEditorComponent, {static: false}) diagram!: DiagramEditorComponent;
@@ -69,6 +82,7 @@ export class FlowDesignerComponent implements AfterViewInit {
     viewInitialized = false;
     flow = {} as FlowModel;
     readonly unsaved = new UnsavedChanges();
+    private draft?: EditorDraft<FlowDraft>;
 
     get title(): string {
         if (this.flow._id === undefined && this.route.snapshot.paramMap.get('id') === null) {
@@ -83,91 +97,144 @@ export class FlowDesignerComponent implements AfterViewInit {
         }) => {
             this.operators = ops.operators;
             const id = this.route.snapshot.paramMap.get('id');
+            const pending = this.openDraft(id ?? '');
             if (id !== null) {
                 this.flowRepoService.getFlow(id).subscribe((resp: FlowModel | null) => {
-                    if (resp !== null) {
-                        this.flow = resp;
-                        const elements = [] as any [];
-                        const dialogPromises: Promise<any>[] = [];
-                        for (const cell of this.flow.model.cells) {
-                            if (cell.type === 'link') {
-                                elements.push(this.diagram.prepareLink(cell.source, cell.target));
-                            } else if (cell.type === 'senergy.NodeElement') {
-                                const operator = this.getOperator(cell.operatorId);
-                                if (!operator) {
-                                    console.error(`Operator mit ID ${cell.operatorId} nicht gefunden.`);
-                                    continue;
-                                }
-                                const pin = cell.operatorVersion || undefined;
-                                // A pinned node is refreshed from its pinned version, an unpinned one from the operator itself.
-                                let source: NodeSource | undefined = operator;
-                                if (pin !== undefined) {
-                                    source = resolveVersionData(operator, pin);
-                                    if (source === undefined) {
-                                        // Saving a pin the operator no longer lists is rejected by the flow repo.
-                                        this.snackBar.open(
-                                            `Version ${pin} of operator "${cell.name}" no longer exists, the node was left unchanged; saving will fail until another version is chosen`,
-                                            'OK',
-                                        );
-                                        this.addNodeToElements(cell, elements);
-                                        continue;
-                                    }
-                                }
-                                if (cell.version !== operator?.version && (pin === undefined || this.nodeDiffers(cell, source))) {
-                                    const operatorsUpdated = {} as DialogData;
-                                    console.log('operator version changed:' + cell.version + '!==' + operator?.version);
-                                    operatorsUpdated.oldOperator = cell;
-                                    operatorsUpdated.newOperator = {
-                                        type: 'senergy.NodeElement',
-                                        inPorts: this.getPortNames(source.inputs),
-                                        outPorts: this.getPortNames(source.outputs),
-                                        config: source.config_values,
-                                        name: operator.name,
-                                        image: source.image,
-                                        operatorId: operator._id,
-                                        deploymentType: operator.deploymentType,
-                                        version: operator.version,
-                                    } as CellModel;
-                                    const dialogPromise = new Promise<void>((resolve) => {
-                                        const dialogRef = this.dialog.open(FlowUpdateDialogComponent, {
-                                            ...dialogSize('l'),
-                                            data: operatorsUpdated
-                                        });
-
-                                        dialogRef.afterClosed().subscribe(_ => {
-                                            cell.inPorts = this.getPortNames(source.inputs);
-                                            cell.outPorts = this.getPortNames(source.outputs);
-                                            cell.config = source.config_values;
-                                            cell.version = operator.version;
-                                            this.addNodeToElements(cell, elements);
-                                            resolve();
-                                        });
-                                    });
-                                    dialogPromises.push(dialogPromise);
-                                } else {
-                                    if (pin !== undefined) {
-                                        // The revision moved but the pinned version did not change: nothing to confirm.
-                                        cell.version = operator.version;
-                                    }
-                                    this.addNodeToElements(cell, elements);
-                                }
-                            }
-                        }
-                        Promise.all(dialogPromises).then(() => {
-                            this.diagram.addElementsToGraph(elements);
-                            this.unsaved.markClean();
-                            // Nodes refreshed from a newer operator version differ from what the repository holds.
-                            if (dialogPromises.length > 0) {
-                                this.unsaved.markChanged();
-                            }
-                        });
+                    if (resp === null) {
+                        this.restoreDraft(pending);
+                        return;
                     }
+                    this.flow = resp;
+                    this.showFlow(resp.model).then(() => this.restoreDraft(pending));
                 });
+            } else {
+                this.restoreDraft(pending);
             }
             this.ready = true;
         });
         this.viewInitialized = true;
         this.changeDetectorRef.detectChanges();
+    }
+
+    ngOnDestroy() {
+        // leaving inside the app means saved, or discarded after the guard asked
+        this.draft?.clear();
+    }
+
+    /** Puts the cells of a stored flow or a draft on the canvas, refreshing nodes whose operator changed meanwhile. */
+    private showFlow(model: DiagramModel): Promise<void> {
+        const elements = [] as any [];
+        const dialogPromises: Promise<any>[] = [];
+        for (const cell of model.cells) {
+            if (cell.type === 'link') {
+                elements.push(this.diagram.prepareLink(cell.source, cell.target));
+            } else if (cell.type === 'senergy.NodeElement') {
+                const operator = this.getOperator(cell.operatorId);
+                if (!operator) {
+                    console.error(`Operator mit ID ${cell.operatorId} nicht gefunden.`);
+                    continue;
+                }
+                const pin = cell.operatorVersion || undefined;
+                // A pinned node is refreshed from its pinned version, an unpinned one from the operator itself.
+                let source: NodeSource | undefined = operator;
+                if (pin !== undefined) {
+                    source = resolveVersionData(operator, pin);
+                    if (source === undefined) {
+                        // Saving a pin the operator no longer lists is rejected by the flow repo.
+                        this.snackBar.open(
+                            `Version ${pin} of operator "${cell.name}" no longer exists, the node was left unchanged; saving will fail until another version is chosen`,
+                            'OK',
+                        );
+                        this.addNodeToElements(cell, elements);
+                        continue;
+                    }
+                }
+                if (cell.version !== operator?.version && (pin === undefined || this.nodeDiffers(cell, source))) {
+                    const operatorsUpdated = {} as DialogData;
+                    console.log('operator version changed:' + cell.version + '!==' + operator?.version);
+                    operatorsUpdated.oldOperator = cell;
+                    operatorsUpdated.newOperator = {
+                        type: 'senergy.NodeElement',
+                        inPorts: this.getPortNames(source.inputs),
+                        outPorts: this.getPortNames(source.outputs),
+                        config: source.config_values,
+                        name: operator.name,
+                        image: source.image,
+                        operatorId: operator._id,
+                        deploymentType: operator.deploymentType,
+                        version: operator.version,
+                    } as CellModel;
+                    const dialogPromise = new Promise<void>((resolve) => {
+                        const dialogRef = this.dialog.open(FlowUpdateDialogComponent, {
+                            ...dialogSize('l'),
+                            data: operatorsUpdated
+                        });
+
+                        dialogRef.afterClosed().subscribe(_ => {
+                            cell.inPorts = this.getPortNames(source.inputs);
+                            cell.outPorts = this.getPortNames(source.outputs);
+                            cell.config = source.config_values;
+                            cell.version = operator.version;
+                            this.addNodeToElements(cell, elements);
+                            resolve();
+                        });
+                    });
+                    dialogPromises.push(dialogPromise);
+                } else {
+                    if (pin !== undefined) {
+                        // The revision moved but the pinned version did not change: nothing to confirm.
+                        cell.version = operator.version;
+                    }
+                    this.addNodeToElements(cell, elements);
+                }
+            }
+        }
+        return Promise.all(dialogPromises).then(() => {
+            this.diagram.addElementsToGraph(elements);
+            this.unsaved.markClean();
+            // Nodes refreshed from a newer operator version differ from what the repository holds.
+            if (dialogPromises.length > 0) {
+                this.unsaved.markChanged();
+            }
+        });
+    }
+
+    /** An edit of the graph or of the form. */
+    changed() {
+        this.unsaved.markChanged();
+        this.writeDraft();
+    }
+
+    /** Sets up the draft of this flow and returns what an earlier page load of the tab left. Call before loading. */
+    openDraft(id: string): FlowDraft | null {
+        this.draft = new EditorDraft<FlowDraft>(editorDraftKey(this.auth.getUserId(), 'flow', id));
+        return this.draft.read();
+    }
+
+    /** Offers the edits an earlier page load left in place of the loaded flow, and keeps the draft from then on. */
+    async restoreDraft(pending: FlowDraft | null): Promise<void> {
+        const draft = this.draft;
+        if (draft === undefined) {
+            return;
+        }
+        const restore = await lastValueFrom(offerDraft(this.dialogs, draft, pending));
+        if (restore !== null) {
+            this.flow.name = restore.name;
+            this.flow.description = restore.description;
+            this.diagram.clearGraph();
+            await this.showFlow(restore.model);
+            this.unsaved.markChanged();
+        }
+        draft.startWriting();
+        if (restore !== null) {
+            this.writeDraft();
+        }
+    }
+
+    private writeDraft() {
+        if (this.unsaved.dirty) {
+            this.draft?.write({ name: this.flow.name, description: this.flow.description, model: this.diagram.getGraph() });
+        }
     }
 
     private addNodeToElements(cell: any, elements: any[]) {
@@ -313,6 +380,7 @@ export class FlowDesignerComponent implements AfterViewInit {
                 return;
             }
             this.unsaved.markSaved(snapshot);
+            this.draft?.settle(this.unsaved, () => this.writeDraft());
             snackSuccess(this.snackBar, 'Flow saved');
             // Only the create response carries the id of the new flow. Keeping it
             // makes every following save update that flow instead of creating another one.

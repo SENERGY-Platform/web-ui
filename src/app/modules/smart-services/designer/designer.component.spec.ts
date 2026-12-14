@@ -31,6 +31,8 @@ import { SmartServiceDesignerComponent, designerDialogConfig } from './designer.
 import { ReleaseDesignDialogComponent } from '../releases/dialog/release-design-dialog/release-design-dialog.component';
 import { createSmartServiceModeler } from './smart-service-modeler';
 import { fetchText, mountModeler, MountedModeler, until } from '../../../../testing/bpmn-modeler';
+import { clearEditorDrafts } from '../../../../testing/editor-drafts';
+import { EditorDraft, editorDraftKey } from '../../processes/designer/bpmn-js/editor-draft';
 import { DIALOG_WIDTHS } from '../../../core/dialog-size';
 
 /* Runs the component's own load and save code against the real modeler, see the process designer spec. */
@@ -234,5 +236,97 @@ describe('SmartServiceDesignerComponent dialogs', () => {
         expect(config.width).toBe(DIALOG_WIDTHS.xl);
         expect(config.maxWidth).toBe('95vw');
         expect(config.data).toEqual({ info: 'x' });
+    });
+});
+
+/* SNRGY-3355, see the process designer spec: a second component stands for the page after the login redirect. */
+describe('SmartServiceDesignerComponent draft across a page load', () => {
+    let xml: string;
+    let mounts: MountedModeler[];
+
+    beforeEach(async () => {
+        clearEditorDrafts();
+        xml = await fetchText('/bpmn-fixtures/smart-service/params.bpmn');
+        mounts = [];
+    });
+
+    afterEach(() => {
+        mounts.forEach((mounted) => mounted.destroy());
+        clearEditorDrafts();
+    });
+
+    function openPage(ids: { id?: string; releaseId?: string }, restore?: boolean) {
+        const mounted = mountModeler(createSmartServiceModeler);
+        mounts.push(mounted);
+        const saveDesign = jasmine.createSpy('saveDesign').and.returnValue(of({ id: 'design-1' }));
+        const openConfirmDialog = jasmine.createSpy('openConfirmDialog').and.returnValue({ afterClosed: () => of(restore) });
+        const openInputDialog = jasmine.createSpy('openInputDialog').and.returnValue({ afterClosed: () => of({ name: 'Params', description: '' }) });
+        TestBed.resetTestingModule();
+        TestBed.configureTestingModule({
+            providers: [
+                { provide: HttpClient, useValue: {} },
+                { provide: ActivatedRoute, useValue: {} },
+                { provide: AuthorizationService, useValue: { getUserId: () => 'user-1' } },
+                { provide: SmartServiceDesignsService, useValue: { saveDesign, getDesign: () => of({ bpmn_xml: xml, name: 'Params', description: '' }) } },
+                { provide: SmartServiceReleasesService, useValue: { getExtendedRelease: () => of({ bpmn_xml: xml, name: 'Released', description: '' }) } },
+                { provide: MatSnackBar, useValue: jasmine.createSpyObj('MatSnackBar', ['open']) },
+                { provide: DialogsService, useValue: { openInputDialog, openConfirmDialog } },
+                { provide: Router, useValue: { navigate: jasmine.createSpy('navigate') } },
+                { provide: MatDialog, useValue: {} },
+                { provide: DesignerHelperService, useValue: {} },
+                { provide: DesignerDialogService, useValue: {} },
+                { provide: MetadataExistenceService, useValue: {} },
+            ],
+        });
+        const component = TestBed.runInInjectionContext(() => new SmartServiceDesignerComponent());
+        component.modeler = mounted.modeler;
+        component.unsaved.attach(mounted.modeler);
+        component.id = ids.id ?? '';
+        component.releaseId = ids.releaseId ?? '';
+        return { component, mounted, saveDesign, openConfirmDialog };
+    }
+
+    /** The order ngOnInit follows: read the draft, load the stored design or release, then offer the draft. */
+    async function load(page: ReturnType<typeof openPage>) {
+        const pending = page.component.openDraft();
+        await (page.component.releaseId !== ''
+            ? page.component.loadReleaseDiagram(page.component.releaseId)
+            : page.component.loadDesignDiagram(page.component.id));
+        await page.component.restoreDraft(pending);
+    }
+
+    const start = (mounted: MountedModeler) => mounted.modeler.get('elementRegistry').get('StartEvent_1');
+    const rename = (mounted: MountedModeler, name: string) => mounted.modeler.get('modeling').updateProperties(start(mounted), { name });
+
+    it('offers the edits of a design after the page was loaded anew, and saves them', async () => {
+        const stored = () => new EditorDraft<string>(editorDraftKey('user-1', 'smart-service', 'design-1')).read();
+        const before = openPage({ id: 'design-1' });
+        await load(before);
+        rename(before.mounted, 'edited before the login');
+        await until(() => stored()?.includes('name="edited before the login"') === true);
+
+        const after = openPage({ id: 'design-1' }, true);
+        await load(after);
+
+        expect(after.openConfirmDialog).toHaveBeenCalledTimes(1);
+        expect(start(after.mounted).businessObject.name).toBe('edited before the login');
+
+        after.component.save();
+        await until(() => after.saveDesign.calls.count() > 0);
+        expect(after.saveDesign.calls.mostRecent().args[0].bpmn_xml).toContain('name="edited before the login"');
+        expect(stored()).toBeNull();
+    });
+
+    it('keeps the draft of a release apart from the design of the same id', async () => {
+        const before = openPage({ releaseId: 'design-1' });
+        await load(before);
+        rename(before.mounted, 'edited release');
+        await until(() => new EditorDraft<string>(editorDraftKey('user-1', 'smart-service-release', 'design-1')).read() !== null);
+
+        const design = openPage({ id: 'design-1' }, true);
+        await load(design);
+
+        expect(design.openConfirmDialog).not.toHaveBeenCalled();
+        expect(start(design.mounted).businessObject.name).not.toBe('edited release');
     });
 });

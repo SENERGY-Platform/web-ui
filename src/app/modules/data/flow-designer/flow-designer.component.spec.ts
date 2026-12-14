@@ -25,6 +25,8 @@ import { NO_ERRORS_SCHEMA } from '@angular/core';
 import { DiagramEditorComponent } from '../diagram-editor/diagram-editor.component';
 
 import { FlowDesignerComponent } from './flow-designer.component';
+import { AuthorizationService } from '../../../core/services/authorization.service';
+import { AuthorizationServiceMock } from '../../../core/services/authorization.service.mock';
 import { FlowModel } from '../flow-repo/shared/flow.model';
 import { environment } from '../../../../environments/environment';
 import { MatDialog } from '@angular/material/dialog';
@@ -65,6 +67,7 @@ describe('FlowDesignerComponent', () => {
                     },
                     provideHttpClient(withInterceptorsFromDi()),
                     provideHttpClientTesting(),
+                    { provide: AuthorizationService, useClass: AuthorizationServiceMock },
                 ],
             }).compileComponents();
         }),
@@ -216,6 +219,7 @@ describe('FlowDesignerComponent opening a flow', () => {
                 {provide: ActivatedRoute, useValue: {snapshot: {paramMap: {get: () => 'flow-1'}}}},
                 {provide: OperatorRepoService, useValue: {getAllOperators: () => of({operators: [operatorModel]})}},
                 {provide: FlowRepoService, useValue: {getFlow: () => of({_id: 'flow-1', name: 'f', model: {cells}})}},
+                {provide: AuthorizationService, useClass: AuthorizationServiceMock},
             ],
         });
         // the first change detection replaces the stubbed diagram below by the rendered editor, which gets no real cells

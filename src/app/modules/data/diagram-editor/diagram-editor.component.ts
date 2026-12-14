@@ -163,6 +163,11 @@ export class DiagramEditorComponent implements AfterViewInit, OnDestroy {
         return link;
     }
 
+    /** Empties the canvas, e.g. before a draft replaces the loaded flow. */
+    public clearGraph() {
+        this.graph.clear();
+    }
+
     public addElementsToGraph(elements: any[]) {
         this.graph.addCells(elements);
         this.graph.maxZIndex();

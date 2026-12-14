@@ -23,7 +23,7 @@
   </senergy-page-header>
   <div [hidden]="!ready" class="designer-body" [class.ly-hidden]="viewInitialized && !ready">
     <div class="canvas">
-      <senergy-diagram-editor (nodeDoubleClick)="openVersionDialog($event)" (graphChange)="unsaved.markChanged()"></senergy-diagram-editor>
+      <senergy-diagram-editor (nodeDoubleClick)="openVersionDialog($event)" (graphChange)="changed()"></senergy-diagram-editor>
       <button mat-icon-button type="button" class="canvas-control" (click)="scaleContentToFit()" matTooltip="Fit to screen" aria-label="Fit to screen">
         <mat-icon>fit_screen</mat-icon>
       </button>
@@ -32,12 +32,12 @@
       <senergy-form-section title="Flow">
         <mat-form-field class="ly-fill" color="accent" appearance="outline">
           <mat-label>Name</mat-label>
-          <input matInput [ngModel]="flow.name" (ngModelChange)="flow.name = $event; unsaved.markChanged()">
+          <input matInput [ngModel]="flow.name" (ngModelChange)="flow.name = $event; changed()">
           <mat-error senergyError label="Name"></mat-error>
         </mat-form-field>
         <mat-form-field class="ly-fill" color="accent" appearance="outline">
           <mat-label>Description</mat-label>
-          <input matInput [ngModel]="flow.description" (ngModelChange)="flow.description = $event; unsaved.markChanged()">
+          <input matInput [ngModel]="flow.description" (ngModelChange)="flow.description = $event; changed()">
           <mat-error senergyError label="Description"></mat-error>
         </mat-form-field>
         @if (flow.dateCreated !== undefined) {

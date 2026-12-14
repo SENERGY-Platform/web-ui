@@ -28,21 +28,25 @@ import { DesignerHelperService } from './shared/designer-helper.service';
 import { ProcessDesignerComponent } from './designer.component';
 import { createProcessModeler } from './bpmn-js/bpmn-js';
 import { fetchText, importXml, mountModeler, MountedModeler, panelSettled, until } from '../../../../testing/bpmn-modeler';
+import { clearEditorDrafts } from '../../../../testing/editor-drafts';
+import { DialogsService } from '../../../core/services/dialogs.service';
+import { EditorDraft, editorDraftKey } from './bpmn-js/editor-draft';
 
 // Only the services a test passes in are used; the other injected dependencies are empty stubs.
-const buildDesigner = (stubs: { designerService?: unknown; processRepoService?: unknown; snackBar?: unknown; location?: unknown }): ProcessDesignerComponent => {
+const buildDesigner = (stubs: { designerService?: unknown; processRepoService?: unknown; snackBar?: unknown; location?: unknown; auth?: unknown; dialogs?: unknown }): ProcessDesignerComponent => {
     TestBed.resetTestingModule();
     TestBed.configureTestingModule({
         providers: [
             { provide: HttpClient, useValue: {} },
             { provide: ActivatedRoute, useValue: {} },
-            { provide: AuthorizationService, useValue: {} },
+            { provide: AuthorizationService, useValue: stubs.auth ?? {} },
             { provide: DesignerDialogService, useValue: {} },
             { provide: DesignerHelperService, useValue: stubs.designerService ?? {} },
             { provide: ProcessRepoService, useValue: stubs.processRepoService ?? {} },
             { provide: MatSnackBar, useValue: stubs.snackBar ?? {} },
             { provide: MetadataExistenceService, useValue: {} },
             { provide: Location, useValue: stubs.location ?? { replaceState: () => undefined } },
+            ...(stubs.dialogs ? [{ provide: DialogsService, useValue: stubs.dialogs }] : []),
         ],
     });
     return TestBed.runInInjectionContext(() => new ProcessDesignerComponent());
@@ -233,5 +237,113 @@ describe('ProcessDesignerComponent page state', () => {
         } finally {
             mounted.destroy();
         }
+    });
+});
+
+/*
+ * SNRGY-3355: the designer sends no request while one edits, so the refresh token can expire meanwhile. On the save,
+ * keycloak-js then sends the whole page to the login and the app starts anew with the stored model. A second
+ * component on a second modeler stands for the page after that round trip; the first one is not destroyed, as the
+ * redirect gives Angular no chance to.
+ */
+describe('ProcessDesignerComponent draft across a page load', () => {
+    const storedDraft = () => new EditorDraft<string>(editorDraftKey('user-1', 'process', 'model-1')).read();
+    let xml: string;
+    let mounts: MountedModeler[];
+
+    beforeEach(async () => {
+        clearEditorDrafts();
+        xml = await fetchText('/bpmn-fixtures/process/senergy_all_attributes.bpmn');
+        mounts = [];
+    });
+
+    afterEach(() => {
+        mounts.forEach((mounted) => mounted.destroy());
+        clearEditorDrafts();
+    });
+
+    function openPage(restore?: boolean) {
+        const mounted = mountModeler(createProcessModeler);
+        mounts.push(mounted);
+        const openConfirmDialog = jasmine.createSpy('openConfirmDialog').and.returnValue({ afterClosed: () => of(restore) });
+        const saveProcess = jasmine.createSpy('saveProcess').and.returnValue(of({}));
+        const component = buildDesigner({
+            designerService: { checkConstraints: () => of([]) },
+            processRepoService: { saveProcess, getProcessModel: () => of({ bpmn_xml: xml }) },
+            snackBar: jasmine.createSpyObj('MatSnackBar', ['open']),
+            auth: { getUserId: () => 'user-1' },
+            dialogs: { openConfirmDialog },
+        });
+        component.modeler = mounted.modeler;
+        component.id = 'model-1';
+        component.unsaved.attach(mounted.modeler);
+        return { component, mounted, openConfirmDialog, saveProcess };
+    }
+
+    /** The order ngOnInit follows: read the draft, load the stored model, then offer the draft. */
+    async function load(page: ReturnType<typeof openPage>) {
+        const pending = page.component.openDraft();
+        await page.component.loadProcessDiagram('model-1');
+        await page.component.restoreDraft(pending);
+    }
+
+    const task = (mounted: MountedModeler) => mounted.modeler.get('elementRegistry').get('Task_device');
+    const rename = (mounted: MountedModeler, name: string) => mounted.modeler.get('modeling').updateProperties(task(mounted), { name });
+
+    async function editAndLoseThePage() {
+        const before = openPage();
+        await load(before);
+        expect(before.openConfirmDialog).not.toHaveBeenCalled();
+        rename(before.mounted, 'edited before the login');
+        await until(() => storedDraft()?.includes('name="edited before the login"') === true);
+    }
+
+    it('offers the edits after the page was loaded anew, and saves them', async () => {
+        await editAndLoseThePage();
+
+        const after = openPage(true);
+        await load(after);
+
+        expect(after.openConfirmDialog).toHaveBeenCalledTimes(1);
+        expect(task(after.mounted).businessObject.name).toBe('edited before the login');
+        expect(after.component.unsaved.dirty).toBeTrue();
+
+        after.component.save();
+        await until(() => after.saveProcess.calls.count() > 0);
+        expect(after.saveProcess.calls.mostRecent().args[1]).toContain('name="edited before the login"');
+        expect(after.component.unsaved.dirty).toBeFalse();
+        expect(storedDraft()).toBeNull();
+    });
+
+    it('shows the stored model and drops the edits when they are not restored', async () => {
+        await editAndLoseThePage();
+
+        const after = openPage(false);
+        await load(after);
+
+        expect(task(after.mounted).businessObject.name).not.toBe('edited before the login');
+        expect(after.component.unsaved.dirty).toBeFalse();
+        expect(storedDraft()).toBeNull();
+    });
+
+    it('keeps the draft up to date with edits made after the restore', async () => {
+        await editAndLoseThePage();
+
+        const after = openPage(true);
+        await load(after);
+        rename(after.mounted, 'edited after the login');
+
+        await until(() => storedDraft()?.includes('name="edited after the login"') === true);
+    });
+
+    it('leaves no draft when the page is left inside the app', async () => {
+        const page = openPage();
+        await load(page);
+        rename(page.mounted, 'discarded');
+        await until(() => storedDraft() !== null);
+
+        page.component.ngOnDestroy();
+
+        expect(storedDraft()).toBeNull();
     });
 });

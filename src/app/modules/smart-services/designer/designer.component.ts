@@ -24,6 +24,7 @@ import { SmartServiceDesignsService } from '../designs/shared/designs.service';
 import { createSmartServiceModeler } from './smart-service-modeler';
 import { exportDiagram } from '../../processes/designer/bpmn-js/bpmn-js';
 import { UnsavedChanges } from '../../processes/designer/bpmn-js/unsaved-changes';
+import { EditorDraft, editorDraftKey, keepBpmnDraft, offerDraft } from '../../processes/designer/bpmn-js/editor-draft';
 import { SmartServiceDesignModel } from '../designs/shared/design.model';
 import { DialogsService } from '../../../core/services/dialogs.service';
 import {
@@ -31,6 +32,7 @@ import {
     SmartServiceTaskInputOutputDescription
 } from './shared/designer.model';
 import { MatDialog, MatDialogConfig } from '@angular/material/dialog';
+import { lastValueFrom } from 'rxjs';
 import { EditSmartServiceTaskDialogComponent } from './dialog/edit-smart-service-task-dialog/edit-smart-service-task-dialog.component';
 import { BpmnElement } from '../../processes/designer/shared/designer.model';
 import { EditSmartServiceInputDialogComponent } from './dialog/edit-smart-service-input-dialog/edit-smart-service-input-dialog.component';
@@ -92,6 +94,8 @@ export class SmartServiceDesignerComponent implements OnInit, OnDestroy {
     name = '';
     description = '';
     readonly unsaved = new UnsavedChanges();
+    private draft?: EditorDraft<string>;
+    private writeDraft: () => void = () => undefined;
 
     private missingMetadataOverlays: MissingMetadataOverlays;
 
@@ -101,6 +105,8 @@ export class SmartServiceDesignerComponent implements OnInit, OnDestroy {
 
     ngOnDestroy() {
         this.missingMetadataOverlays.detach();
+        // leaving inside the app means saved, or discarded after the guard asked
+        this.draft?.clear();
     }
 
     ngOnInit() {
@@ -163,13 +169,16 @@ export class SmartServiceDesignerComponent implements OnInit, OnDestroy {
 
             this.missingMetadataOverlays.attach(this.modeler);
 
+            const pending = this.openDraft();
+            let loaded: Promise<void>;
             if (this.releaseId !== '') {
-                this.loadReleaseDiagram(this.releaseId);
+                loaded = this.loadReleaseDiagram(this.releaseId);
             } else if (this.id !== '') {
-                this.loadDesignDiagram(this.id);
+                loaded = this.loadDesignDiagram(this.id);
             } else {
-                this.newDesignDiagram();
+                loaded = this.newDesignDiagram();
             }
+            loaded.then(() => this.restoreDraft(pending));
             this.ready = true;
         }, 1000);
     }
@@ -189,26 +198,61 @@ export class SmartServiceDesignerComponent implements OnInit, OnDestroy {
         return this.releaseId === '' ? '/smart-services/designs' : '/smart-services/releases';
     }
 
-    loadDesignDiagram(id: string) {
-        this.designsService.getDesign(id).subscribe((resp: SmartServiceDesignModel | null) => {
-            if (resp !== null) {
-                const xml = resp.bpmn_xml;
+    /** Resolves once the stored design is on the canvas, or could not be loaded. */
+    loadDesignDiagram(id: string): Promise<void> {
+        return new Promise((resolve) => {
+            this.designsService.getDesign(id).subscribe((resp: SmartServiceDesignModel | null) => {
+                if (resp === null) {
+                    resolve();
+                    return;
+                }
                 this.name = resp.name;
                 this.description = resp.description;
-                this.modeler.importXML(xml).catch(this.handleError);
-            }
+                this.modeler.importXML(resp.bpmn_xml).catch(this.handleError).then(() => resolve());
+            });
         });
     }
 
-    loadReleaseDiagram(id: string) {
-        this.releaseService.getExtendedRelease(id).subscribe((resp: SmartServiceExtendedReleaseModel | null) => {
-            if (resp !== null) {
-                const xml = resp.bpmn_xml;
+    /** Resolves once the release is on the canvas, or could not be loaded. */
+    loadReleaseDiagram(id: string): Promise<void> {
+        return new Promise((resolve) => {
+            this.releaseService.getExtendedRelease(id).subscribe((resp: SmartServiceExtendedReleaseModel | null) => {
+                if (resp === null) {
+                    resolve();
+                    return;
+                }
                 this.name = resp.name;
                 this.description = resp.description;
-                this.modeler.importXML(xml).catch(this.handleError);
-            }
+                this.modeler.importXML(resp.bpmn_xml).catch(this.handleError).then(() => resolve());
+            });
         });
+    }
+
+    /** Sets up the draft of this design or release and returns what an earlier page load of the tab left. Call before loading. */
+    openDraft(): string | null {
+        const key = this.releaseId !== ''
+            ? editorDraftKey(this.auth.getUserId(), 'smart-service-release', this.releaseId)
+            : editorDraftKey(this.auth.getUserId(), 'smart-service', this.id);
+        this.draft = new EditorDraft<string>(key);
+        this.writeDraft = keepBpmnDraft(this.modeler, this.unsaved, this.draft);
+        return this.draft.read();
+    }
+
+    /** Offers the edits an earlier page load left on top of the loaded model, and keeps the draft from then on. */
+    async restoreDraft(pending: string | null): Promise<void> {
+        const draft = this.draft;
+        if (draft === undefined) {
+            return;
+        }
+        const restore = await lastValueFrom(offerDraft(this.dialogService, draft, pending));
+        if (restore !== null) {
+            await this.modeler.importXML(restore).catch(this.handleError);
+            this.unsaved.markChanged();
+        }
+        draft.startWriting();
+        if (restore !== null) {
+            this.writeDraft();
+        }
     }
 
     handleError(err: any) {
@@ -217,16 +261,21 @@ export class SmartServiceDesignerComponent implements OnInit, OnDestroy {
         }
     }
 
-    newDesignDiagram() {
+    newDesignDiagram(): Promise<void> {
         const url = '/assets/bpmn/initial.bpmn';
-        this.http
-            .get(url, {
-                headers: { observe: 'response' },
-                responseType: 'text',
-            })
-            .subscribe((x: any) => {
-                this.modeler.importXML(x).catch(this.handleError);
-            }, this.handleError);
+        return new Promise((resolve) => {
+            this.http
+                .get(url, {
+                    headers: { observe: 'response' },
+                    responseType: 'text',
+                })
+                .subscribe((x: any) => {
+                    this.modeler.importXML(x).catch(this.handleError).then(() => resolve());
+                }, (err: unknown) => {
+                    this.handleError(err);
+                    resolve();
+                });
+        });
     }
 
     saveAndRelease(): void {
@@ -267,6 +316,7 @@ export class SmartServiceDesignerComponent implements OnInit, OnDestroy {
                             this.designsService.saveDesign(model).subscribe((design) => {
                                 if (design) {
                                     this.unsaved.markSaved(snapshot);
+                                    this.draft?.settle(this.unsaved, this.writeDraft);
                                 }
                                 then(design);
                             });
@@ -300,7 +350,10 @@ export class SmartServiceDesignerComponent implements OnInit, OnDestroy {
         if (file) {
             const fileReader = new FileReader();
             fileReader.onload = () => {
-                this.modeler.importXML(fileReader.result).then(() => this.unsaved.markChanged()).catch(this.handleError);
+                this.modeler.importXML(fileReader.result).then(() => {
+                    this.unsaved.markChanged();
+                    this.writeDraft();
+                }).catch(this.handleError);
                 snackSuccess(this.snackBar, 'Import finished.');
             };
             fileReader.readAsText(file);

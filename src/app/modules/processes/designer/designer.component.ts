@@ -18,6 +18,8 @@ import { Component, OnDestroy, OnInit, ChangeDetectionStrategy, inject } from '@
 import { AuthorizationService } from '../../../core/services/authorization.service';
 import { createProcessModeler, exportDiagram } from './bpmn-js/bpmn-js';
 import { UnsavedChanges } from './bpmn-js/unsaved-changes';
+import { EditorDraft, editorDraftKey, keepBpmnDraft, offerDraft } from './bpmn-js/editor-draft';
+import { DialogsService } from '../../../core/services/dialogs.service';
 import { HttpClient } from '@angular/common/http';
 import { BpmnElement, HistoricDataConfig, DurationResult, BpmnParameter, DesignerProcessModel } from './shared/designer.model';
 import {
@@ -33,6 +35,7 @@ import { MatSnackBar } from '@angular/material/snack-bar';
 import { DesignerErrorModel } from './shared/designer-error.model';
 import { DesignerSnackBarComponent } from './snack-bar/designer-snack-bar.component';
 import { defaultIfEmpty } from 'rxjs/operators';
+import { lastValueFrom } from 'rxjs';
 import { ConditionalEventEditModel, ScriptEditModel } from './shared/designer-dialog.model';
 import { defaultProcessIoDesignerConfig, ProcessIoDesignerConfig, ProcessIoDesignerInfo } from '../process-io/shared/process-io.model';
 import { ProcessIncidentsConfig } from '../incidents/shared/process-incidents.model';
@@ -65,11 +68,14 @@ export class ProcessDesignerComponent implements OnInit, OnDestroy {
     private snackBar = inject(MatSnackBar);
     private location = inject(Location);
     private metadataExistenceService = inject(MetadataExistenceService);
+    private dialogs = inject(DialogsService);
 
     modeler: any;
     id = '';
     ready = false;
     readonly unsaved = new UnsavedChanges();
+    private draft?: EditorDraft<string>;
+    private writeDraft: () => void = () => undefined;
 
     private missingMetadataOverlays: MissingMetadataOverlays;
 
@@ -79,6 +85,8 @@ export class ProcessDesignerComponent implements OnInit, OnDestroy {
 
     ngOnDestroy() {
         this.missingMetadataOverlays.detach();
+        // leaving inside the app means saved, or discarded after the guard asked
+        this.draft?.clear();
     }
 
     ngOnInit() {
@@ -214,22 +222,48 @@ export class ProcessDesignerComponent implements OnInit, OnDestroy {
 
             this.missingMetadataOverlays.attach(this.modeler);
 
-            if (this.id === '') {
-                this.newProcessDiagram();
-            } else {
-                this.loadProcessDiagram(this.id);
-            }
+            const pending = this.openDraft();
+            const loaded = this.id === '' ? this.newProcessDiagram() : this.loadProcessDiagram(this.id);
+            loaded.then(() => this.restoreDraft(pending));
             this.ready = true;
         }, 1000);
     }
 
-    loadProcessDiagram(id: string) {
-        this.processRepoService.getProcessModel(id).subscribe((resp: DesignerProcessModel | null) => {
-            if (resp !== null) {
-                const xml = resp.bpmn_xml;
-                this.modeler.importXML(xml).catch(this.handleError);
-            }
+    /** Resolves once the stored model is on the canvas, or could not be loaded. */
+    loadProcessDiagram(id: string): Promise<void> {
+        return new Promise((resolve) => {
+            this.processRepoService.getProcessModel(id).subscribe((resp: DesignerProcessModel | null) => {
+                if (resp === null) {
+                    resolve();
+                    return;
+                }
+                this.modeler.importXML(resp.bpmn_xml).catch(this.handleError).then(() => resolve());
+            });
         });
+    }
+
+    /** Sets up the draft of this model and returns what an earlier page load of the tab left. Call before loading. */
+    openDraft(): string | null {
+        this.draft = new EditorDraft<string>(editorDraftKey(this.auth.getUserId(), 'process', this.id));
+        this.writeDraft = keepBpmnDraft(this.modeler, this.unsaved, this.draft);
+        return this.draft.read();
+    }
+
+    /** Offers the edits an earlier page load left on top of the loaded model, and keeps the draft from then on. */
+    async restoreDraft(pending: string | null): Promise<void> {
+        const draft = this.draft;
+        if (draft === undefined) {
+            return;
+        }
+        const restore = await lastValueFrom(offerDraft(this.dialogs, draft, pending));
+        if (restore !== null) {
+            await this.modeler.importXML(restore).catch(this.handleError);
+            this.unsaved.markChanged();
+        }
+        draft.startWriting();
+        if (restore !== null) {
+            this.writeDraft();
+        }
     }
 
     handleError(err: any) {
@@ -238,16 +272,21 @@ export class ProcessDesignerComponent implements OnInit, OnDestroy {
         }
     }
 
-    newProcessDiagram() {
+    newProcessDiagram(): Promise<void> {
         const url = '/assets/bpmn/initial.bpmn';
-        this.http
-            .get(url, {
-                headers: { observe: 'response' },
-                responseType: 'text',
-            })
-            .subscribe((x: any) => {
-                this.modeler.importXML(x).catch(this.handleError);
-            }, this.handleError);
+        return new Promise((resolve) => {
+            this.http
+                .get(url, {
+                    headers: { observe: 'response' },
+                    responseType: 'text',
+                })
+                .subscribe((x: any) => {
+                    this.modeler.importXML(x).catch(this.handleError).then(() => resolve());
+                }, (err: unknown) => {
+                    this.handleError(err);
+                    resolve();
+                });
+        });
     }
 
     getInfoHtml(element: BpmnElement): string {
@@ -279,6 +318,7 @@ export class ProcessDesignerComponent implements OnInit, OnDestroy {
                                 }
                                 this.takeOverId(saved._id);
                                 this.unsaved.markSaved(snapshot);
+                                this.draft?.settle(this.unsaved, this.writeDraft);
                                 snackSuccess(this.snackBar, 'Model saved.');
                             });
                         },
@@ -298,6 +338,7 @@ export class ProcessDesignerComponent implements OnInit, OnDestroy {
             return;
         }
         this.id = savedId;
+        this.draft?.moveTo(editorDraftKey(this.auth.getUserId(), 'process', savedId));
         this.location.replaceState('/processes/designer/' + savedId);
     }
 
@@ -306,7 +347,10 @@ export class ProcessDesignerComponent implements OnInit, OnDestroy {
         if (file) {
             const fileReader = new FileReader();
             fileReader.onload = () => {
-                this.modeler.importXML(fileReader.result).then(() => this.unsaved.markChanged()).catch(this.handleError);
+                this.modeler.importXML(fileReader.result).then(() => {
+                    this.unsaved.markChanged();
+                    this.writeDraft();
+                }).catch(this.handleError);
                 snackSuccess(this.snackBar, 'Import finished.');
             };
             fileReader.readAsText(file);

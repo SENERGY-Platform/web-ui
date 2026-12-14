@@ -50,6 +50,18 @@ and calls `updateToken()` (minimum validity 20 s) before attaching. A failed
 renewal still sends the request with the current token. There is no
 `withAutoRefreshToken` and no inactivity timeout.
 
+A renewal that Keycloak answers with 400, typically an expired refresh token,
+does more than fail: keycloak-js 26 then calls `clearToken()`, and because
+`init()` starts with `onLoad: 'login-required'`, that calls `login()` and sends
+the whole page to Keycloak (`lib/keycloak.js`, `updateToken` and `clearToken`).
+The app starts anew afterwards, so whatever a page held in memory is gone. Pages
+that send no request for a long time are hit hardest: in the process,
+smart-service and flow designers the save was the first request after a long
+edit (SNRGY-3355). Those three keep their unsaved edits in the sessionStorage of
+the tab (`EditorDraft` in `editor-draft.ts`, next to `UnsavedChanges`) and offer
+them back after the page loaded again. A new editor with unsaved state needs the
+same, or loses it on the next expired session.
+
 The confidential client schedules its own refresh 10 s before expiry, shares one
 refresh request between concurrent callers and fails the request when the
 refresh fails. On startup it keeps a stored token only if it is valid for at
