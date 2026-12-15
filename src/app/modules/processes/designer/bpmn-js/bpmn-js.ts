@@ -20,6 +20,7 @@ import camundaModdle from 'camunda-bpmn-moddle/resources/camunda.json';
 import SenergyPropertiesProviderModule from './properties-provider';
 import { trimTextOnImportModule } from './trim-text-on-import';
 import { extensionCopyRulesModule } from './extension-copy-rules';
+import { duplicateTaskModule } from './duplicate-task';
 
 // senergy:* attributes are untyped, so moddle keeps them in $attrs under their prefixed names.
 export const senergyModdleExtensions = {
@@ -41,6 +42,7 @@ export const designerModules = [
     CamundaPlatformPropertiesProviderModule,
     trimTextOnImportModule,
     extensionCopyRulesModule,
+    duplicateTaskModule,
 ];
 
 export function createModeler(container: string | HTMLElement, propertiesParent: string | HTMLElement, providerModule: any): any {

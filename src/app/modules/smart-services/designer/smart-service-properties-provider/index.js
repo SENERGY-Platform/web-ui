@@ -28,6 +28,7 @@ import {
     writeTask,
 } from './smart-service-writers';
 import { MESSAGE_NAME_ATTRIBUTE } from './done-event';
+import { smartServiceDuplicateModule } from './duplicate';
 
 // after the Camunda Platform provider (500), so the script entries it adds can be augmented
 const LOW_PRIORITY = 400;
@@ -121,6 +122,8 @@ class SmartServicePropertiesProvider {
 SmartServicePropertiesProvider.$inject = ['propertiesPanel', 'bpmnjs'];
 
 export default {
+    // the copy of a task writes its own result variables (SNRGY-2370)
+    __depends__: [smartServiceDuplicateModule],
     __init__: ['smartServicePropertiesProvider'],
     smartServicePropertiesProvider: ['type', SmartServicePropertiesProvider],
 };
