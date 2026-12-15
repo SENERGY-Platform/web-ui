@@ -205,46 +205,18 @@ describe('smart-service writers on the smart-service designer modeler', () => {
         });
     });
 
-    describe('done event', () => {
-        const write = (topic: string, taskInputs: { type: string; name: string; value: string }[] = []) =>
-            writeTask(services, element('Task_1'), { name: topic, topic, inputs: taskInputs, outputs: [], smartServiceInputs: { inputs: [] } });
-        const catchEvents = (doc: Document) => Array.from(doc.getElementsByTagName('bpmn:intermediateCatchEvent'));
-        const waitingFor = (doc: Document, expression: string) =>
-            catchEvents(doc).filter((e) => e.getAttribute('senergy:messageName') === expression && e.getElementsByTagName('bpmn:messageEventDefinition').length === 1);
+    // the automation-engine sends the done event when the task completes, so a wait for it waits for nothing
+    ['process_deployment', 'device_repository'].forEach((topic) => {
+        it(`appends no event waiting for the done event of a ${topic} task, and keeps its done event output`, async () => {
+            const catchEvents = (doc: Document) => Array.from(doc.getElementsByTagName('bpmn:intermediateCatchEvent')).length;
+            const before = catchEvents(await saved());
+            writeTask(services, element('Task_1'), { name: topic, topic, inputs: [], outputs: [], smartServiceInputs: { inputs: [] } });
 
-        ['process_deployment', 'device_repository'].forEach((topic) => {
-            it(`appends one message catch event waiting for the done event of a ${topic} task`, async () => {
-                write(topic);
-                const doc = await saved();
-                const [event] = waitingFor(doc, 'Task_1_done_event');
-                expect(event).toBeDefined();
-                // no bpmn:Message: the engine resolves the name from the expression
-                expect(event.getElementsByTagName('bpmn:messageEventDefinition')[0].hasAttribute('messageRef')).toBe(false);
-                const flow = Array.from(doc.getElementsByTagName('bpmn:sequenceFlow')).find((f) => f.getAttribute('targetRef') === event.getAttribute('id'));
-                expect(flow?.getAttribute('sourceRef')).toBe(selected().id);
-
-                write(topic);
-                expect(waitingFor(await saved(), 'Task_1_done_event').length).toBe(1);
-            });
-        });
-
-        it('appends none for a device_repository task that waits itself, or another topic', async () => {
-            const before = catchEvents(await saved()).length;
-            write('device_repository', [{ type: 'text', name: 'device_repository.wait', value: 'true' }]);
-            write('export');
-            expect(catchEvents(await saved()).length).toBe(before);
-        });
-
-        it('recognizes a downstream event of a Camunda design waiting by ${...} message name', async () => {
-            const definitions = modeler.getDefinitions();
-            const message = services.moddle.create('bpmn:Message', { id: 'Message_done', name: '${Task_1_done_event}' });
-            definitions.rootElements.push(message);
-            element('Event_msg').businessObject.eventDefinitions[0].messageRef = message;
-            const before = catchEvents(await saved()).length;
-
-            write('process_deployment');
-
-            expect(catchEvents(await saved()).length).toBe(before);
+            const doc = await saved();
+            expect(catchEvents(doc)).toBe(before);
+            // the task still leads only where it led before
+            expect(selected().outgoing.map((flow: any) => flow.target.id)).toEqual(['Timer_1']);
+            expect(parameters(byId(doc, selected().id), 'camunda:outputParameter')['Task_1_done_event']).toBe('${done_event}');
         });
     });
 

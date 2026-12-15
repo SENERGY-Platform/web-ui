@@ -15,15 +15,17 @@
  */
 
 /*
- * Waiting for the completion of a module task (process_deployment, device_repository).
+ * The done event of a module task (process_deployment, device_repository).
  *
  * The task stores its output done_event (e.g. deployment_done_<id>) in the variable
- * <taskId>_done_event. A message catch event waits for it by senergy:messageName, a JavaScript
- * expression for the message name, here just that variable. The engine queues the message for the
- * instance, so it arrives even if the task completed before the event waits.
+ * <taskId>_done_event. A message catch event can wait for it by senergy:messageName, a JavaScript
+ * expression for the message name, here just that variable.
  *
- * Designs of the Camunda time name the message ${<taskId>_done_event} through a bpmn:Message;
- * the engine converts them at deploy, and they are still recognized here.
+ * The automation-engine sends the done event when the task completes, after the deployment is done
+ * or the gateway acknowledged it, and nothing sends it otherwise (pkg/modules/runtime.go, doneEvent).
+ * An event waiting for it therefore waits for nothing the completion of the task has not already
+ * brought, and the designer no longer appends one. Designs that have one keep working: the engine
+ * queues the message for the instance until the event waits.
  */
 
 export const MESSAGE_NAME_ATTRIBUTE = 'senergy:messageName';
@@ -31,40 +33,4 @@ export const MESSAGE_NAME_ATTRIBUTE = 'senergy:messageName';
 /** the variable the output done_event of a task is stored in, and the message name expression */
 export function doneEventVariable(taskId: string): string {
     return taskId + '_done_event';
-}
-
-interface ModdleObject {
-    $type?: string;
-    $attrs?: Record<string, unknown>;
-    eventDefinitions?: { $type?: string; messageRef?: { name?: string } }[];
-    get?: (name: string) => unknown;
-}
-
-/** the senergy:messageName of a business object, undefined if it has none */
-export function messageNameExpression(bo: ModdleObject | null | undefined): string | undefined {
-    if (!bo) {
-        return undefined;
-    }
-    const value = typeof bo.get === 'function' ? bo.get(MESSAGE_NAME_ATTRIBUTE) : bo.$attrs?.[MESSAGE_NAME_ATTRIBUTE];
-    return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined;
-}
-
-/**
- * Whether the business object is an intermediate message catch event that waits for the done event of
- * the task, by senergy:messageName or by a message named ${<taskId>_done_event}.
- */
-export function waitsForDoneEvent(bo: ModdleObject | null | undefined, taskId: string): boolean {
-    if (!bo || bo.$type !== 'bpmn:IntermediateCatchEvent') {
-        return false;
-    }
-    const definition = bo.eventDefinitions?.[0];
-    if (!definition || definition.$type !== 'bpmn:MessageEventDefinition') {
-        return false;
-    }
-    const variable = doneEventVariable(taskId);
-    const expression = messageNameExpression(bo);
-    if (expression !== undefined) {
-        return expression === variable;
-    }
-    return definition.messageRef?.name === '${' + variable + '}';
 }
