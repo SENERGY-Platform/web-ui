@@ -21,7 +21,7 @@ import { googleFocusPlugin } from 'src/app/core/charts/google-chartjs';
 import { GoogleSeries } from 'src/app/core/charts/google-lines';
 import {
     AnnotationConfig, annotationAxesPlugin, AnnotationLayout, annotationLayout, annotationLegend, annotationMainConfig, annotationNavigatorConfig,
-    annotationHoverPlugin, annotationRange, dragWindow, LegendEntry,
+    annotationHoverPlugin, annotationRange, AnnotationTitles, dragWindow, LegendEntry,
 } from './annotation-chart';
 
 /** The zoomed line chart: legend, main chart and range navigator as Google's AnnotationChart drew them. */
@@ -41,6 +41,8 @@ export class AnnotationChartComponent implements OnChanges, OnDestroy {
     @Input() height = 0;
     /** start of the initially shown window; the window ends at the last value */
     @Input() zoomStart?: number;
+    /** the axis titles of the unzoomed chart */
+    @Input() titles: AnnotationTitles = {};
 
     layout?: AnnotationLayout;
     main?: AnnotationConfig;
@@ -115,7 +117,7 @@ export class AnnotationChartComponent implements OnChanges, OnDestroy {
     }
 
     private build() {
-        this.layout = annotationLayout(this.width, this.height);
+        this.layout = annotationLayout(this.width, this.height, this.titles);
         this.legend = annotationLegend(this.series);
         this.main = annotationMainConfig(this.series, this.layout, this.window, (x) => {
             this.legend = annotationLegend(this.series, x);

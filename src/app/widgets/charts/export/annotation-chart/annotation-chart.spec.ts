@@ -18,7 +18,7 @@ import { Chart, registerables } from 'chart.js';
 import { googleFocusPlugin } from 'src/app/core/charts/google-chartjs';
 import {
     annotationAxesPlugin, annotationHoverPlugin, annotationLayout, annotationLegend, annotationMainConfig, annotationRange, annotationTimeTicks,
-    annotationValueTicks, dragWindow, nearestTime, pointsAt,
+    annotationValueAxes, annotationValueTicks, dragWindow, nearestTime, pointsAt,
 } from './annotation-chart';
 
 describe('annotation chart', () => {
@@ -32,6 +32,13 @@ describe('annotation chart', () => {
         const layout = annotationLayout(1165, 645);
         expect([layout.width, layout.height, layout.chartHeight]).toEqual([1163, 643, 578]);
         expect(layout.area).toEqual({ left: 7, top: 7, right: 1156, bottom: 558 });
+    });
+
+    it('takes a band outside the plot area for every title given, none for an empty one', () => {
+        const layout = annotationLayout(1165, 645, { x: 'Zeit', left: '°C', right: ' ' });
+        expect(layout.titles).toEqual({ x: 'Zeit', left: '°C' });
+        const band = Math.ceil(layout.fontSize * 1.5);
+        expect(layout.area).toEqual({ left: 7 + band, top: 7, right: 1156, bottom: 558 - band });
     });
 
     it('shows the exact values and the time of the hovered point in the legend', () => {
@@ -50,6 +57,88 @@ describe('annotation chart', () => {
 
     it('spans one value axis over all series, labelled every 5', () => {
         expect(annotationValueTicks(series, annotationLayout(1165, 645)).major).toEqual([20, 25, 30, 35, 40, 45, 50, 55, 60, 65]);
+    });
+
+    describe('value axes as the unzoomed chart has them (SNRGY-2958)', () => {
+        const layout = annotationLayout(1165, 645);
+        const second = [series[0], { ...series[1], secondAxis: true }];
+
+        it('puts all series on one axis on the left without a second axis', () => {
+            const axes = annotationValueAxes(series, layout);
+            expect(axes.map((a) => [a.scaleId, a.side, a.gridlines])).toEqual([['y', 'left', true]]);
+            expect(axes[0].ticks.major).toEqual(annotationValueTicks(series, layout).major);
+        });
+
+        it('gives the series of the second axis their own axis on the right, aligned to the gridlines of the left one', () => {
+            const axes = annotationValueAxes(second, layout);
+            expect(axes.map((a) => [a.scaleId, a.side, a.gridlines])).toEqual([['y', 'left', true], ['y2', 'right', false]]);
+            expect(axes[0].ticks.min).toBeLessThanOrEqual(18.04);
+            expect(axes[0].ticks.max).toBeGreaterThanOrEqual(21);
+            expect(axes[0].ticks.max).toBeLessThan(47.95);
+            expect(axes[1].ticks.min).toBeLessThanOrEqual(47.95);
+            expect(axes[1].ticks.max).toBeGreaterThanOrEqual(67);
+            expect(axes[1].ticks.intervals).toBe(axes[0].ticks.intervals);
+        });
+
+        it('has only the right axis when every series is on the second one', () => {
+            const axes = annotationValueAxes(second.map((s) => ({ ...s, secondAxis: true })), layout);
+            expect(axes.map((a) => [a.scaleId, a.side, a.gridlines])).toEqual([['y2', 'right', true]]);
+        });
+
+        it('draws each series against the scale of its axis', () => {
+            const config = annotationMainConfig(second, layout, { from: t(0), to: t(1) }, () => undefined);
+            expect(config.data.datasets.map((d) => (d as any).yAxisID)).toEqual(['y', 'y2']);
+            const scales = config.options.scales as any;
+            expect([scales.y.position, scales.y2.position]).toEqual(['left', 'right']);
+        });
+
+        describe('drawn', () => {
+            let chart: Chart;
+            let host: HTMLElement;
+            let texts: { text: string; x: number; align: CanvasTextAlign }[];
+
+            function draw(withSecond: boolean, titles: { x?: string; left?: string; right?: string }) {
+                Chart.register(...registerables);
+                texts = [];
+                const fillText = CanvasRenderingContext2D.prototype.fillText;
+                spyOn(CanvasRenderingContext2D.prototype, 'fillText').and.callFake(function (this: CanvasRenderingContext2D, text: string, x: number, y: number) {
+                    texts.push({ text, x, align: this.textAlign });
+                    return fillText.call(this, text, x, y);
+                });
+                const drawn = annotationLayout(602, 400, titles);
+                const config = annotationMainConfig(withSecond ? second : series, drawn, { from: t(0), to: t(1) }, () => undefined);
+                host = document.createElement('div');
+                host.style.cssText = 'width:' + drawn.width + 'px;height:' + drawn.chartHeight + 'px';
+                const canvas = document.createElement('canvas');
+                host.appendChild(canvas);
+                document.body.appendChild(host);
+                chart = new Chart(canvas, { type: 'line', data: config.data, options: config.options, plugins: [annotationAxesPlugin] } as any) as unknown as Chart;
+                return drawn;
+            }
+
+            afterEach(() => {
+                chart.destroy();
+                host.remove();
+            });
+
+            it('writes the three titles and labels the left axis from its left edge, the right one from its right edge', () => {
+                const drawn = draw(true, { x: 'Zeit', left: '°C', right: '%' });
+                expect(['Zeit', '°C', '%'].every((title) => texts.some((x) => x.text === title))).toBeTrue();
+                const left = texts.filter((x) => x.x === drawn.area.left + 5);
+                const right = texts.filter((x) => x.x === drawn.area.right - 5);
+                expect(left.length).toBeGreaterThan(0);
+                expect(left.every((x) => x.align === 'left')).toBeTrue();
+                expect(right.length).toBeGreaterThan(0);
+                expect(right.every((x) => x.align === 'right')).toBeTrue();
+            });
+
+            it('writes no title and no right axis labels without titles and second axis', () => {
+                const drawn = draw(false, {});
+                expect(texts.some((x) => x.text === 'Zeit' || x.text === '°C' || x.text === '%')).toBeFalse();
+                expect(texts.some((x) => x.x === drawn.area.right - 5)).toBeFalse();
+                expect(texts.some((x) => x.x === drawn.area.left + 5)).toBeTrue();
+            });
+        });
     });
 
     it('labels hours and the quarters between them on the chart, only hours on the navigator', () => {

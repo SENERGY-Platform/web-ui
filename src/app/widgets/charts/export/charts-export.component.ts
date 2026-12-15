@@ -31,7 +31,7 @@ import { googleFrame, googlePlugins } from '../../../core/charts/google-chartjs'
 import { googlePiePlugin } from '../../../core/charts/google-pie';
 import { FramedChartConfig } from '../../../core/charts/google-columns';
 import { GoogleSeries } from '../../../core/charts/google-lines';
-import { chartsExportLineConfig, chartsExportPieConfig, chartsExportSeries } from './charts-export-line-chartjs';
+import { chartsExportAnnotationTitles, chartsExportLineConfig, chartsExportPieConfig, chartsExportSeries } from './charts-export-line-chartjs';
 import { ChartsExportDeviceGroupMergingStrategy, ChartsExportVAxesModel } from './shared/charts-export-properties.model';
 import { BubbleDataPoint, Chart, ChartConfiguration, ChartData, ChartTypeRegistry, Point, TooltipModel, Plugin, LegendElement, LegendItem, ChartEvent } from 'chart.js';
 import { DatePipe, NgStyle } from '@angular/common';
@@ -59,6 +59,7 @@ import { TimelineComponent } from '../shared/chart-types/timeline/timeline.compo
 import { WidgetSpinnerComponent } from '../../components/widget-spinner/widget-spinner.component';
 import { BaseChartDirective } from 'ng2-charts';
 import { AnnotationChartComponent } from './annotation-chart/annotation-chart.component';
+import { AnnotationTitles } from './annotation-chart/annotation-chart';
 import { WidgetNoDataComponent } from '../../../core/components/widget-no-data/widget-no-data.component';
 import { MatIconButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
@@ -107,7 +108,7 @@ export class ChartsExportComponent implements OnInit, OnDestroy, AfterViewInit {
     /** Line, Scatter and Pie in the widget */
     readonly framedChart = signal<{ kind: 'line'; config: FramedChartConfig<'line'> } | { kind: 'pie'; config: FramedChartConfig<'pie'> } | undefined>(undefined);
     /** the zoomed line chart */
-    readonly annotation = signal<{ series: GoogleSeries[]; width: number; height: number; zoomStart?: number } | undefined>(undefined);
+    readonly annotation = signal<{ series: GoogleSeries[]; width: number; height: number; zoomStart?: number; titles: AnnotationTitles } | undefined>(undefined);
     readonly linePlugins = googlePlugins;
     readonly piePlugins = [...googlePlugins, googlePiePlugin];
     private annotationZoomStart?: number;
@@ -374,7 +375,10 @@ export class ChartsExportComponent implements OnInit, OnDestroy, AfterViewInit {
             return;
         }
         if (this.zoom() && type === 'LineChart') {
-            this.annotation.set({ series: chartsExportSeries(chart), width: element.width, height: element.height, zoomStart: this.annotationZoomStart });
+            const series = chartsExportSeries(chart);
+            this.annotation.set({
+                series, width: element.width, height: element.height, zoomStart: this.annotationZoomStart, titles: chartsExportAnnotationTitles(chart, series),
+            });
             return;
         }
         const frame = googleFrame(element.width, element.height, element.widthPercentage, element.heightPercentage);

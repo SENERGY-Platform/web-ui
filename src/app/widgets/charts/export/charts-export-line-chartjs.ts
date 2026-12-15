@@ -22,6 +22,7 @@ import { googleLinesConfig, GoogleSeries } from 'src/app/core/charts/google-line
 import { defaultSliceThreshold, GooglePieConfig, googlePieConfig, pieSlices } from 'src/app/core/charts/google-pie';
 import { ChartsExportChart } from './shared/charts-export-table';
 import { chartDateLocale, storedDateFormat } from './charts-export-chartjs';
+import { AnnotationTitles } from './annotation-chart/annotation-chart';
 
 function numeric(value: unknown): number | null {
     if (value === null || value === undefined || value === '' || typeof value === 'boolean') {
@@ -41,6 +42,11 @@ export function chartsExportSeries(chart: ChartsExportChart): GoogleSeries[] {
         secondAxis: chart.secondAxis[i] === true,
         points: rows.map((r) => ({ x: (r[0] as Date).getTime(), y: numeric(r[i + 1]) })).filter((p) => p.y !== null),
     }));
+}
+
+/** The axis titles of the zoomed line chart, as the unzoomed chart shows them: the left one only with series on the left axis. */
+export function chartsExportAnnotationTitles(chart: ChartsExportChart, series: GoogleSeries[]): AnnotationTitles {
+    return { x: chart.hAxisLabel, left: series.some((s) => !s.secondAxis) ? chart.vAxisLabel : undefined, right: chart.secondVAxisLabel };
 }
 
 /** The line or scatter chart: both value axes with their titles, the stored axis format, drag to zoom; pretty bounds above 200px height. */

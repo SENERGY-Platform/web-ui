@@ -15,7 +15,7 @@
  */
 
 import { googleFrame } from 'src/app/core/charts/google-chartjs';
-import { chartsExportLineConfig, chartsExportPieConfig, chartsExportSeries } from './charts-export-line-chartjs';
+import { chartsExportAnnotationTitles, chartsExportLineConfig, chartsExportPieConfig, chartsExportSeries } from './charts-export-line-chartjs';
 import { ChartsExportChart } from './shared/charts-export-table';
 
 describe('charts export lines and pies', () => {
@@ -44,6 +44,14 @@ describe('charts export lines and pies', () => {
         expect(axes.y.map((a: any) => [a.side, a.title])).toEqual([['left', '°C'], ['right', '%']]);
         expect(axes.x.title).toBe('Zeit');
         expect(axes.x.dateFormat(new Date(2026, 9, 5, 7, 5))).toBe('07:05');
+    });
+
+    // the zoomed chart showed no titles at all (SNRGY-2958)
+    it('gives the zoomed chart the titles of the unzoomed one, the left only with series on the left axis', () => {
+        const c = chart();
+        expect(chartsExportAnnotationTitles(c, chartsExportSeries(c))).toEqual({ x: 'Zeit', left: '°C', right: '%' });
+        const allRight = chart({ secondAxis: [true, true] });
+        expect(chartsExportAnnotationTitles(allRight, chartsExportSeries(allRight))).toEqual({ x: 'Zeit', left: undefined, right: '%' });
     });
 
     it('aligns the gridlines of the second axis to the first', () => {

@@ -18,7 +18,7 @@ import { ActiveElement, Chart, ChartData, ChartEvent, ChartOptions, Plugin } fro
 import { format } from 'date-fns';
 import { cssFont, rawPluginOptions, textWidth } from 'src/app/core/charts/google-chartjs';
 import {
-    googleAxisNumber, googleFontSize, googleMajorGridColor, googleMinorGridColor, googleValueLabelColor, googleValueTicks, ValueTicks, Unit,
+    googleAxisNumber, googleFontSize, googleMajorGridColor, googleMinorGridColor, googleTitleColor, googleValueLabelColor, googleValueTicks, ValueTicks, Unit,
 } from 'src/app/core/charts/google-look';
 import { GoogleSeries } from 'src/app/core/charts/google-lines';
 import { withOpacity } from 'src/app/core/charts/chart-look';
@@ -26,8 +26,10 @@ import { themeColor } from 'src/app/core/charts/theme-color';
 import { addDays, addHours, addMinutes, addMonths, addSeconds, addYears, startOfDay, startOfHour, startOfMinute, startOfMonth, startOfSecond, startOfYear } from 'date-fns';
 
 /*
- * The zoomed line chart of a charts export widget looked like Google's AnnotationChart: legend row on top, one value
- * axis for all series labelled inside on the right, two-level time labels, and a range navigator below.
+ * The zoomed line chart of a charts export widget looked like Google's AnnotationChart: legend row on top, value axes
+ * labelled inside the chart, two-level time labels, and a range navigator below. Unlike Google's, it takes the axes of
+ * the unzoomed chart: the series of the second axis on their own axis on the right, the others on the left, and the
+ * axis titles outside the chart (SNRGY-2958).
  */
 
 export const legendHeight = 25;
@@ -36,25 +38,46 @@ export const navigatorHeight = 40;
 export const legendDateFormat = 'dd.MM.yyyy HH:mm:ss';
 const axisFontSize = 9;
 
+/** the titles of the time axis and of the value axes on the left and on the right, as the unzoomed chart has them */
+export interface AnnotationTitles {
+    x?: string;
+    left?: string;
+    right?: string;
+}
+
 export interface AnnotationLayout {
     /** inner size of the bordered box */
     width: number;
     height: number;
     chartHeight: number;
+    /** size of value labels and titles */
+    fontSize: number;
+    /** the non-empty titles */
+    titles: AnnotationTitles;
     /** the plot area of the main chart, relative to its canvas */
     area: { left: number; top: number; right: number; bottom: number };
     /** the plot area of the navigator, relative to its canvas */
     navigator: { left: number; right: number };
 }
 
-/** The parts of a box of the given outer size with a 1px border: legend 25px, navigator 40px, the main chart the rest. */
-export function annotationLayout(outerWidth: number, outerHeight: number): AnnotationLayout {
+/**
+ * The parts of a box of the given outer size with a 1px border: legend 25px, navigator 40px, the main chart the rest.
+ * Each title takes a band of the main chart outside its plot area.
+ */
+export function annotationLayout(outerWidth: number, outerHeight: number, titles: AnnotationTitles = {}): AnnotationLayout {
     const width = Math.max(0, Math.floor(outerWidth) - 2);
     const height = Math.max(0, Math.floor(outerHeight) - 2);
     const chartHeight = Math.max(0, height - legendHeight - navigatorHeight);
+    const fontSize = googleFontSize(width, chartHeight);
+    const given: AnnotationTitles = {};
+    (['x', 'left', 'right'] as const).filter((k) => (titles[k] || '').trim() !== '').forEach((k) => (given[k] = titles[k]));
+    const band = Math.ceil(fontSize * 1.5);
     return {
-        width, height, chartHeight,
-        area: { left: 7, top: 7, right: width - 7, bottom: chartHeight - 20 },
+        width, height, chartHeight, fontSize, titles: given,
+        area: {
+            left: 7 + (given.left ? band : 0), top: 7,
+            right: width - 7 - (given.right ? band : 0), bottom: chartHeight - 20 - (given.x ? band : 0),
+        },
         navigator: { left: 8, right: width - 9 },
     };
 }
@@ -126,10 +149,38 @@ export function annotationRange(series: GoogleSeries[], zoomStart?: number): { m
     return { min, max: max === min ? min + 1 : max, from, to: max === min ? min + 1 : max };
 }
 
-/** The value axis over all data, kept when the window moves; labels every major step, gridlines at half steps. */
-export function annotationValueTicks(series: GoogleSeries[], layout: AnnotationLayout): ValueTicks {
+/**
+ * A value axis over all data of the series, kept when the window moves; labels every major step, gridlines at half
+ * steps. With intervals, the ticks fall on the gridlines of the axis that has them.
+ */
+export function annotationValueTicks(series: GoogleSeries[], layout: AnnotationLayout, intervals?: number): ValueTicks {
     const values = series.flatMap((s) => s.points.map((p) => p.y)).filter((v): v is number => v !== null && Number.isFinite(v));
-    return googleValueTicks(Math.min(...values), Math.max(...values), layout.area.bottom - layout.area.top, { mode: 'maximized' });
+    return googleValueTicks(Math.min(...values), Math.max(...values), layout.area.bottom - layout.area.top, { mode: 'maximized', intervals });
+}
+
+export interface AnnotationValueAxis {
+    scaleId: 'y' | 'y2';
+    side: 'left' | 'right';
+    ticks: ValueTicks;
+    /** only the first axis draws gridlines, the second is aligned to them */
+    gridlines: boolean;
+}
+
+/**
+ * The value axes as the unzoomed chart has them: the series of the second axis on the right, the others on the left;
+ * an axis without series is left out, and without any series there is one on the left.
+ */
+export function annotationValueAxes(series: GoogleSeries[], layout: AnnotationLayout): AnnotationValueAxis[] {
+    const sides: { scaleId: 'y' | 'y2'; side: 'left' | 'right'; series: GoogleSeries[] }[] = [
+        { scaleId: 'y', side: 'left', series: series.filter((s) => !s.secondAxis) },
+        { scaleId: 'y2', side: 'right', series: series.filter((s) => s.secondAxis === true) },
+    ];
+    const axes: AnnotationValueAxis[] = [];
+    sides.filter((s) => s.series.length > 0 || (s.scaleId === 'y' && series.length === 0)).forEach((s) => {
+        const primary = axes[0];
+        axes.push({ scaleId: s.scaleId, side: s.side, ticks: annotationValueTicks(s.series, layout, primary?.ticks.intervals), gridlines: primary === undefined });
+    });
+    return axes;
 }
 
 export interface TimeLevelTick {
@@ -227,7 +278,7 @@ export function annotationTimeTicks(min: number, max: number, length: number, mi
 
 interface AxesOptions {
     layout: AnnotationLayout;
-    ticks: ValueTicks;
+    axes: AnnotationValueAxis[];
     /** navigator: no value labels, no minor time labels, horizontal gridlines off */
     navigator?: boolean;
 }
@@ -239,6 +290,30 @@ function haloText(ctx: CanvasRenderingContext2D, text: string, x: number, y: num
     ctx.strokeText(text, x, y);
     ctx.fillStyle = googleValueLabelColor();
     ctx.fillText(text, x, y);
+}
+
+/** The titles in the bands outside the plot area, in italics as the unzoomed chart draws them. */
+function drawTitles(ctx: CanvasRenderingContext2D, layout: AnnotationLayout) {
+    const area = layout.area;
+    const fs = layout.fontSize;
+    ctx.font = cssFont(fs, false, true);
+    ctx.fillStyle = googleTitleColor();
+    ctx.textAlign = 'center';
+    if (layout.titles.x) {
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText(layout.titles.x, (area.left + area.right) / 2, layout.chartHeight - 0.32 * fs - 2);
+    }
+    ctx.textBaseline = 'middle';
+    ([['left', area.left / 2], ['right', (area.right + layout.width) / 2]] as const).forEach(([side, cx]) => {
+        const title = layout.titles[side];
+        if (title) {
+            ctx.save();
+            ctx.translate(cx, (area.top + area.bottom) / 2);
+            ctx.rotate(-Math.PI / 2);
+            ctx.fillText(title, 0, 0);
+            ctx.restore();
+        }
+    });
 }
 
 /** Gridlines and labels of the main chart and the navigator; configured by options.plugins.annotationAxes. */
@@ -255,9 +330,10 @@ export const annotationAxesPlugin: Plugin = {
         const top = options.navigator ? 0 : options.layout.area.top;
         const bottom = options.navigator ? navigatorHeight : options.layout.area.bottom;
         ctx.save();
-        if (!options.navigator) {
-            const y = chart.scales['y'];
-            [false, true].forEach((major) => (major ? options.ticks.major : options.ticks.minor).forEach((v) => {
+        const grid = options.axes.find((a) => a.gridlines);
+        if (!options.navigator && grid !== undefined) {
+            const y = chart.scales[grid.scaleId];
+            [false, true].forEach((major) => (major ? grid.ticks.major : grid.ticks.minor).forEach((v) => {
                 ctx.fillStyle = major ? themeColor('--mat-sys-surface-container', '#ececf7') : themeColor('--mat-sys-surface-container-low', '#f7f7fc');
                 ctx.fillRect(options.layout.area.left, Math.floor(y.getPixelForValue(v)), options.layout.area.right - options.layout.area.left, 1);
             }));
@@ -314,17 +390,21 @@ export const annotationAxesPlugin: Plugin = {
                 ctx.fillStyle = googleValueLabelColor();
                 ctx.fillText(label, px, options.layout.area.bottom + 13.15);
             });
-            const y = chart.scales['y'];
-            const fs = googleFontSize(options.layout.width, options.layout.chartHeight);
-            ctx.font = cssFont(fs);
-            ctx.textAlign = 'right';
-            options.ticks.major.forEach((v) => {
-                const py = y.getPixelForValue(v);
-                if (py - fs < options.layout.area.top - 7) {
-                    return;
-                }
-                haloText(ctx, googleAxisNumber(v, options.ticks.decimals), options.layout.area.right - 5, py - 7.7);
+            const fs = options.layout.fontSize;
+            options.axes.forEach((axis) => {
+                const y = chart.scales[axis.scaleId];
+                ctx.font = cssFont(fs);
+                ctx.textAlign = axis.side === 'left' ? 'left' : 'right';
+                const px = axis.side === 'left' ? options.layout.area.left + 5 : options.layout.area.right - 5;
+                axis.ticks.major.forEach((v) => {
+                    const py = y.getPixelForValue(v);
+                    if (py - fs < options.layout.area.top - 7) {
+                        return;
+                    }
+                    haloText(ctx, googleAxisNumber(v, axis.ticks.decimals), px, py - 7.7);
+                });
             });
+            drawTitles(ctx, options.layout);
         }
         ctx.restore();
     },
@@ -365,15 +445,17 @@ export interface AnnotationConfig {
     options: ChartOptions<'line'>;
 }
 
-/** The main chart: all series 2px wide over the window from..to on one value axis. */
+/** The main chart: all series 2px wide over the window from..to, each on the value axis of its side. */
 export function annotationMainConfig(series: GoogleSeries[], layout: AnnotationLayout, window: { from: number; to: number },
     onHover: (x: number | undefined) => void): AnnotationConfig {
-    const ticks = annotationValueTicks(series, layout);
+    const axes = annotationValueAxes(series, layout);
+    const scales: Record<string, unknown> = { x: { type: 'linear', display: false, min: window.from, max: window.to } };
+    axes.forEach((a) => (scales[a.scaleId] = { type: 'linear', display: false, position: a.side, min: a.ticks.min, max: a.ticks.max }));
     return {
         data: {
             datasets: series.map((s, i) => ({
-                label: s.label, data: s.points, borderColor: s.color, backgroundColor: s.color, borderWidth: 2, pointRadius: 0, pointHoverRadius: 0,
-                pointHitRadius: 0, spanGaps: true, clip: 0.5, order: -i,
+                label: s.label, data: s.points, yAxisID: s.secondAxis ? 'y2' : 'y', borderColor: s.color, backgroundColor: s.color, borderWidth: 2,
+                pointRadius: 0, pointHoverRadius: 0, pointHitRadius: 0, spanGaps: true, clip: 0.5, order: -i,
             })),
         },
         options: {
@@ -383,14 +465,11 @@ export function annotationMainConfig(series: GoogleSeries[], layout: AnnotationL
             layout: { padding: { left: layout.area.left + 0.5, top: layout.area.top + 0.5, right: layout.width - layout.area.right + 0.5, bottom: layout.chartHeight - layout.area.bottom + 0.5 } },
             // the hover plugin sets the active elements; index mode makes the focus plugin ring all of them
             interaction: { mode: 'index', intersect: false, axis: 'x' },
-            scales: {
-                x: { type: 'linear', display: false, min: window.from, max: window.to },
-                y: { type: 'linear', display: false, min: ticks.min, max: ticks.max },
-            },
+            scales: scales as any,
             plugins: {
                 legend: { display: false },
                 tooltip: { enabled: false },
-                annotationAxes: { layout, ticks },
+                annotationAxes: { layout, axes },
                 annotationHover: { series, onHover },
             } as any,
         },
@@ -423,7 +502,7 @@ export function annotationNavigatorConfig(series: GoogleSeries[], layout: Annota
             plugins: {
                 legend: { display: false },
                 tooltip: { enabled: false },
-                annotationAxes: { layout, ticks: { min: 0, max: 1, major: [], minor: [], decimals: 0, intervals: 1 }, navigator: true },
+                annotationAxes: { layout, axes: [], navigator: true },
             } as any,
         },
     };

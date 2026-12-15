@@ -69,6 +69,16 @@ describe('AnnotationChartComponent', () => {
         expect(component.legend.entries[0].value).toBe('2');
     });
 
+    it('reserves room for the titles it is given', () => {
+        const without = component.layout!.area;
+        component.titles = { x: 'Zeit', left: '°C' };
+        component.ngOnChanges();
+        expect(component.layout!.titles).toEqual({ x: 'Zeit', left: '°C' });
+        expect(component.layout!.area.left).toBeGreaterThan(without.left);
+        expect(component.layout!.area.bottom).toBeLessThan(without.bottom);
+        expect(component.layout!.area.right).toBe(without.right);
+    });
+
     it('lays the window position out over the navigator', () => {
         const nav = component.layout!.navigator;
         expect(component.position(t(0))).toBe(nav.left);

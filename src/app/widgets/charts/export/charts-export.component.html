@@ -62,7 +62,7 @@
                   }
                   @if (configureWidget() === false && annotation(); as zoomed) {
                     <senergy-annotation-chart [series]="zoomed.series" [width]="zoomed.width" [height]="zoomed.height"
-                    [zoomStart]="zoomed.zoomStart"></senergy-annotation-chart>
+                    [zoomStart]="zoomed.zoomStart" [titles]="zoomed.titles"></senergy-annotation-chart>
                   }
                   <senergy-no-data [message]="noDataMessage"
                   [showIf]="configureWidget() === false && (chartExportData().dataTable === undefined || chartExportData().dataTable[0].length === 0)"></senergy-no-data>
