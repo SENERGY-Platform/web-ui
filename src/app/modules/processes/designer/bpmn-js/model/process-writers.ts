@@ -56,11 +56,17 @@ type TaskServices = Pick<ModelServices, 'moddle' | 'bpmnFactory' | 'replace' | '
 
 // ---- incident ----
 
+/*
+ * Parameter values, scripts and expressions are element content. Saved empty, the element has no content, and moddle
+ * reads it back without a value; the readers give the dialogs '' for it, as before the save. A dialog that calls a
+ * string method on such a value failed after a reload otherwise.
+ */
+
 export function readIncident(element: any): { message: string } {
     const first = firstExtension(element);
     let message = '';
     if (first && first.inputParameters && first.inputParameters.length > 0) {
-        message = first.inputParameters[0].value;
+        message = first.inputParameters[0].value ?? '';
     }
     return { message };
 }
@@ -98,10 +104,10 @@ export function readNotification(element: any): NotificationConfig {
     const notification = inputs.some((input: any) => input.name === 'deploymentIdentifier' && input.value === 'notification');
     inputs.forEach((input: any) => {
         if (input.name === 'subject') {
-            result.subject = input.value;
+            result.subject = input.value ?? '';
         }
         if (input.name === 'text') {
-            result.content = input.value;
+            result.content = input.value ?? '';
         }
         if (input.name === 'payload' && notification) {
             let payload: any;
@@ -181,7 +187,7 @@ export function readProcessIo(config: ProcessIoDesignerConfig, element: any): Pr
     const outputs: any[] = first.outputParameters || [];
     inputs.forEach((input) => {
         const inputName: string = input.name;
-        const inputValue = input.value;
+        const inputValue: string = input.value ?? '';
         if (inputName.startsWith(config.processIoReadPrefix)) {
             const keyWithPlaceholders: string = inputValue || '';
             const localVariableName = inputName.slice(config.processIoReadPrefix.length);
@@ -194,7 +200,7 @@ export function readProcessIo(config: ProcessIoDesignerConfig, element: any): Pr
             result.get.push({
                 ...splitProcessIoKey(config, keyWithPlaceholders),
                 outputVariableName: output ? output.name : localVariableName,
-                defaultValue: defaultInput ? defaultInput.value : 'null',
+                defaultValue: defaultInput ? defaultInput.value ?? '' : 'null',
             });
         }
         if (inputName.startsWith(config.processIoWritePrefix)) {

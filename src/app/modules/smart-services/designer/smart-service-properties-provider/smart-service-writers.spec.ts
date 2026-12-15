@@ -166,6 +166,24 @@ describe('smart-service writers on the smart-service designer modeler', () => {
         });
     });
 
+    // an empty input is written as an empty element and read back without a value; the task dialog then failed on
+    // undefined.trim() and showed only the scripts, e.g. for process_deployment.devices after a reload
+    it('reads an input saved with an empty value back as empty text', async () => {
+        const taskInputs = [{ type: 'text', name: 'process_deployment.process_model_id', value: 'x' }, { type: 'text', name: 'process_deployment.devices', value: '' }];
+        writeTask(services, element('Task_1'), { name: 'deploy', topic: 'process_deployment', inputs: taskInputs, outputs: [], smartServiceInputs: { inputs: [] } });
+        await importXml(modeler, await saveXml(modeler));
+
+        expect(readTask(element('Task_1')).inputs).toEqual(taskInputs);
+    });
+
+    it('reads a script input saved empty back as empty text', async () => {
+        const taskInputs = [{ type: 'text', name: 'info.module_type', value: 'widget' }, { type: 'script', name: 'prescript', value: '' }];
+        writeTask(services, element('Task_1'), { name: 'info', topic: 'info', inputs: taskInputs, outputs: [], smartServiceInputs: { inputs: [] } });
+        await importXml(modeler, await saveXml(modeler));
+
+        expect(readTask(element('Task_1')).inputs).toEqual(taskInputs);
+    });
+
     const topics: { topic: string; outputs: Record<string, string> }[] = [
         { topic: 'analytics', outputs: { Task_1_pipeline_id: '${pipeline_id}' } },
         { topic: 'export', outputs: { Task_1_export_id: '${export_id}' } },

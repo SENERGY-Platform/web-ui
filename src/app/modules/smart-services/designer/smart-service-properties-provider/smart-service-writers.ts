@@ -140,11 +140,12 @@ function appendMessageCatchEvent(services: DoneEventServices, parent: any, messa
 
 // ---- task parameters ----
 
+/** A parameter or script saved empty is an element without content, which moddle reads back without a value; it is empty text. */
 function typedParameters(parameters: any[] | undefined): TypedParameter[] {
     return (parameters || []).map((parameter) =>
         parameter.definition && parameter.definition.scriptFormat
-            ? { type: 'script', name: parameter.name, value: parameter.definition.value }
-            : { type: 'text', name: parameter.name, value: parameter.value },
+            ? { type: 'script', name: parameter.name, value: parameter.definition.value ?? '' }
+            : { type: 'text', name: parameter.name, value: parameter.value ?? '' },
     );
 }
 

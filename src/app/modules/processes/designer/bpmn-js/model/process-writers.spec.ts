@@ -178,6 +178,37 @@ describe('process writers on the process designer modeler', () => {
     const byId = (doc: Document, id: string) => Array.from(doc.getElementsByTagName('*')).find((el) => el.getAttribute('id') === id) as Element;
     const parameters = (el: Element, tag: string): Record<string, string> =>
         Object.fromEntries(Array.from(el.getElementsByTagName(tag)).map((p) => [p.getAttribute('name') || '', p.textContent || '']));
+    /** Saves and imports the model again, as a reload or a restored draft does. */
+    const reload = async () => importXml(modeler, await saveXml(modeler));
+
+    // a value saved empty is an element without content, which moddle reads back without a value; the dialogs get ''
+    describe('values saved empty, after a reload', () => {
+        it('reads an empty incident message as empty text', async () => {
+            writeIncident(services, element('Task_1'), { message: '' });
+            const id = selected().id;
+            await reload();
+            expect(readIncident(element(id))).toEqual({ message: '' });
+        });
+
+        it('reads an empty subject and text of a notification connector as empty text', async () => {
+            const connector = element('Task_connector').businessObject.extensionElements.values[0].inputOutput;
+            connector.inputParameters.filter((p: any) => p.name === 'subject' || p.name === 'text').forEach((p: any) => (p.value = ''));
+            await reload();
+            expect(readNotification(element('Task_connector'))).toEqual({ subject: '', content: '', duplicateWindow: null });
+        });
+
+        it('reads an empty process io value and default as empty text', async () => {
+            const config = defaultProcessIoDesignerConfig;
+            const infos = {
+                set: [{ key: 'counter', instanceBound: true, definitionBound: true, value: '' }],
+                get: [{ key: 'limit', instanceBound: false, definitionBound: true, outputVariableName: 'limit', defaultValue: '' }],
+            };
+            writeProcessIo(services, element('Task_1'), config, infos);
+            const id = selected().id;
+            await reload();
+            expect(readProcessIo(config, element(id))).toEqual(infos);
+        });
+    });
 
     describe('incident', () => {
         it('makes the task an optimistic external task with the incident message', async () => {
