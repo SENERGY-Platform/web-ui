@@ -499,6 +499,49 @@ describe('EditSmartServiceTaskDialogComponent saved output', () => {
             ]);
         });
 
+        describe('maintenance procedure (SNRGY-2402)', () => {
+            const model = {
+                $type: 'bpmn:Process',
+                flowElements: [{
+                    $type: 'bpmn:StartEvent', name: 'Refresh',
+                    eventDefinitions: [{ $type: 'bpmn:MessageEventDefinition', messageRef: { name: 'refresh' } }],
+                    extensionElements: { values: [{ $type: 'camunda:FormData', fields: [{ id: 'devices', label: 'Devices', defaultValue: '[]' }, { id: 'name', label: 'Name' }] }] },
+                }],
+            };
+            const element = { id: 'task', incoming: [], businessObject: { $type: 'bpmn:ServiceTask', $parent: model } } as unknown as BpmnElement;
+
+            it('offers the procedures of the model and prepares the inputs of the picked one', () => {
+                init({ topic: 'watcher', inputs: [text('watcher.maintenance_procedure_inputs.name', 'n'), text('watcher.maintenance_procedure_inputs.old', 'o')], element });
+                expect(component.maintenanceProcedureOptions).toEqual([{ id: 'refresh', label: 'Refresh (refresh)' }]);
+                component.selectMaintenanceProcedure('refresh');
+                expect(component.watcherWorkerInfo.maintenance_procedure_inputs).toEqual([{ key: 'devices', value: '[]' }, { key: 'name', value: 'n' }]);
+                expect(component.maintenanceInputLabel('devices')).toBe('Devices');
+                expect(component.isInvalid()).toBeFalse();
+                expect(savedInputs().filter(([name]) => name.startsWith('watcher.maintenance_procedure'))).toEqual([
+                    ['watcher.maintenance_procedure', 'refresh'],
+                    ['watcher.maintenance_procedure_inputs.devices', '[]'],
+                    ['watcher.maintenance_procedure_inputs.name', 'n'],
+                ]);
+            });
+
+            it('keeps a stored procedure the model lacks, and blocks Save until one of the model is picked', () => {
+                init({ topic: 'watcher', inputs: [text('watcher.maintenance_procedure', 'renamed'), text('watcher.maintenance_procedure_inputs.x', '1')], element });
+                expect(component.maintenanceProcedureOptions).toEqual([{ id: 'refresh', label: 'Refresh (refresh)' }, { id: 'renamed', label: 'renamed (not in model)' }]);
+                expect(component.maintenanceProcedureProblem()).toContain('"renamed"');
+                expect(component.isInvalid()).toBeTrue();
+                component.selectMaintenanceProcedure('refresh');
+                expect(component.maintenanceProcedureOptions).toEqual([{ id: 'refresh', label: 'Refresh (refresh)' }]);
+                expect(component.isInvalid()).toBeFalse();
+            });
+
+            it('clears the procedure and keeps the inputs when the selection is cleared', () => {
+                init({ topic: 'watcher', inputs: [text('watcher.maintenance_procedure', 'refresh'), text('watcher.maintenance_procedure_inputs.name', 'n')], element });
+                component.selectMaintenanceProcedure(null as unknown as string);
+                expect(component.watcherWorkerInfo.maintenance_producer).toBe('');
+                expect(component.watcherWorkerInfo.maintenance_procedure_inputs).toEqual([{ key: 'name', value: 'n' }]);
+            });
+        });
+
         it('defaults to devices by criteria with an empty list', () => {
             init({ topic: 'watcher', inputs: [] });
             expect(savedInputs()).toEqual([

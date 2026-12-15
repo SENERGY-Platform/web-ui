@@ -110,10 +110,13 @@ import {
     getChunkedInputs,
     getImportTypeOutputPathsFormSubElements,
     getIncomingOutputs as incomingOutputsOf,
+    getMaintenanceProcedures,
     inputsToProcessStartModel,
+    MaintenanceProcedureOption,
     newDeviceRepositoryWorkerInfo,
     newWatcherWorkerInfo,
     padNumber,
+    prepareMaintenanceProcedureInputs,
     ProcessStartModel,
     processStartModelToInputs,
     WatcherWorkerInfo,
@@ -179,6 +182,11 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
 
     watcherWorkerInfo: WatcherWorkerInfo = newWatcherWorkerInfo();
 
+    /** the maintenance procedures of the model, read once when the dialog opens (SNRGY-2402) */
+    maintenanceProcedures: MaintenanceProcedureOption[] = [];
+    /** the items of the procedure select, a field so that the select keeps its list between checks */
+    maintenanceProcedureOptions: { id: string; label: string }[] = [];
+
     /*
      * Script and module-data contents. These hold the value rather than reading it
      * back out of the editor on save, so that a script survives even when its panel
@@ -219,6 +227,8 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
         this.smartServiceInputs = smartServiceInputsDescriptionToAbstractSmartServiceInput(dialogParams.info.smartServiceInputs);
         applyDeviceRepositoryInputs(this.deviceRepositoryWorkerInfo, dialogParams.info.inputs);
         applyWatcherInputs(this.watcherWorkerInfo, dialogParams.info.inputs);
+        this.maintenanceProcedures = getMaintenanceProcedures(dialogParams.element);
+        this.maintenanceProcedureOptions = this.listMaintenanceProcedureOptions();
 
         this.functionsService.getFunctions('', 9999, 0, 'name', 'asc').subscribe(value => {
             this.functions = value.result;
@@ -617,6 +627,43 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
             // reported below
         }
         return 'Runtime Devices must be a JSON list of device ids, e.g. ["urn:infai:ses:device:..."]';
+    }
+
+    /**
+     * The procedures to pick from; a stored procedure the model lacks stays selectable under its
+     * name, so that it is shown and kept until another one is picked.
+     */
+    private listMaintenanceProcedureOptions(): { id: string; label: string }[] {
+        const options = this.maintenanceProcedures.map(p => ({ id: p.id, label: p.name && p.name !== p.id ? p.name + ' (' + p.id + ')' : p.id }));
+        const stored = this.watcherWorkerInfo.maintenance_producer;
+        if (stored && !this.maintenanceProcedures.some(p => p.id === stored)) {
+            options.push({ id: stored, label: stored + ' (not in model)' });
+        }
+        return options;
+    }
+
+    /** Picks the procedure and prepares one input row per parameter of it. */
+    selectMaintenanceProcedure(id: string): void {
+        this.watcherWorkerInfo.maintenance_producer = id || '';
+        const procedure = this.maintenanceProcedures.find(p => p.id === id);
+        if (procedure) {
+            this.watcherWorkerInfo.maintenance_procedure_inputs = prepareMaintenanceProcedureInputs(procedure, this.watcherWorkerInfo.maintenance_procedure_inputs || []);
+        }
+        this.maintenanceProcedureOptions = this.listMaintenanceProcedureOptions();
+    }
+
+    /** The label of a parameter of the picked procedure, empty for a key it lacks. */
+    maintenanceInputLabel(key: string): string {
+        const procedure = this.maintenanceProcedures.find(p => p.id === this.watcherWorkerInfo.maintenance_producer);
+        return procedure?.parameters.find(p => p.id === key)?.label || '';
+    }
+
+    maintenanceProcedureProblem(): string {
+        const stored = this.watcherWorkerInfo.maintenance_producer;
+        if (!stored || this.maintenanceProcedures.some(p => p.id === stored)) {
+            return '';
+        }
+        return 'The model has no message start event with the message name "' + stored + '"; pick a maintenance procedure of the model';
     }
 
     processRestartFieldName = 'process_deployment.on_incident.restart';
@@ -1352,6 +1399,8 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
         switch (this.result.topic) {
             case 'process_deployment':
                 return this.processDevicesProblem() !== '';
+            case 'watcher':
+                return this.maintenanceProcedureProblem() !== '';
             case 'export':
                 if (!this.exportRequest.Name) {
                     return true;

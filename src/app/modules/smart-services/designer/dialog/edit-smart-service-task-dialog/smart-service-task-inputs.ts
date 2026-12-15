@@ -314,7 +314,9 @@ export function watcherWorkerInfoToInputs(info: WatcherWorkerInfo): SmartService
     result.push({ name: WATCHER_WATCH_INTERVAL_KEY, type: 'text', value: info.interval });
     result.push({ name: WATCHER_HASH_TYPE_KEY, type: 'text', value: info.hash_type });
     if (info.maintenance_procedure_inputs) {
-        info.maintenance_procedure_inputs.forEach((v) => {
+        // the engine lays the inputs over the start variables of the instance, so an empty one
+        // would replace the value of the instance with "" instead of leaving it (SNRGY-2402)
+        info.maintenance_procedure_inputs.filter((v) => (v.value ?? '').trim() !== '').forEach((v) => {
             result.push({ name: WATCHER_MAINTENANCE_PRODUCER_INPUTS_PREFIX + v.key, type: 'text', value: v.value });
         });
     }
@@ -337,6 +339,101 @@ export function watcherWorkerInfoToInputs(info: WatcherWorkerInfo): SmartService
         }
     }
     return result;
+}
+
+/******************************
+ *      Maintenance procedures
+ ******************************/
+
+/**
+ * A maintenance procedure the watcher can start, as the automation-engine reads it from the
+ * model (`procedures` in its pkg/controller/maintenance.go): a start event directly in the
+ * process with a message definition and a literal message name, which is not a device or
+ * import event. Its id is the message name, its parameters are the form fields of the event.
+ */
+export interface MaintenanceProcedureOption {
+    id: string;
+    /** name of the start event, empty if it has none */
+    name: string;
+    /** form fields of the start event, without those marked ignore_on_start */
+    parameters: { id: string; label: string; default: string }[];
+}
+
+// the attributes that make a message event a device or import event for the engine
+const DEVICE_EVENT_ATTRIBUTES = ['function', 'aspect', 'characteristic', 'script', 'value_variable_name', 'qos', 'device', 'service', 'path', 'import']
+    .map((name) => 'senergy:' + name);
+
+interface MaintenanceStartEvent {
+    $type?: string;
+    name?: string;
+    $attrs?: Record<string, unknown>;
+    eventDefinitions?: { $type?: string; messageRef?: { name?: string } }[];
+    extensionElements?: {
+        values?: {
+            $type?: string;
+            fields?: { id?: string; label?: string; defaultValue?: string; properties?: { values?: { id?: string; value?: string }[] } }[];
+        }[];
+    };
+}
+
+interface ModelNode {
+    $type?: string;
+    $parent?: ModelNode;
+    flowElements?: MaintenanceStartEvent[];
+}
+
+function maintenanceProcedureOf(event: MaintenanceStartEvent): MaintenanceProcedureOption | undefined {
+    if (event.$type !== 'bpmn:StartEvent') {
+        return undefined;
+    }
+    const definition = event.eventDefinitions?.[0];
+    if (definition?.$type !== 'bpmn:MessageEventDefinition') {
+        return undefined;
+    }
+    const attrs = event.$attrs || {};
+    // senergy:messageName is for events that wait; the engine reads no message name from it
+    if (attrs['senergy:messageName'] || DEVICE_EVENT_ATTRIBUTES.some((name) => name in attrs)) {
+        return undefined;
+    }
+    const id = definition.messageRef?.name || '';
+    if (id.trim() === '' || id.includes('${')) {
+        return undefined;
+    }
+    const formData = event.extensionElements?.values?.find((value) => value.$type === 'camunda:FormData');
+    const parameters = (formData?.fields || [])
+        .filter((field) => field.id && !field.properties?.values?.some((p) => p.id === 'ignore_on_start' && p.value === 'true'))
+        .map((field) => ({ id: field.id as string, label: field.label || '', default: field.defaultValue || '' }));
+    return { id, name: event.name || '', parameters };
+}
+
+/** The maintenance procedures of the process the element belongs to, once per message name. */
+export function getMaintenanceProcedures(element: BpmnElement): MaintenanceProcedureOption[] {
+    let node = element.businessObject as unknown as ModelNode | undefined;
+    while (node && node.$type !== 'bpmn:Process') {
+        node = node.$parent;
+    }
+    const result: MaintenanceProcedureOption[] = [];
+    (node?.flowElements || []).forEach((event) => {
+        const procedure = maintenanceProcedureOf(event);
+        if (procedure && !result.some((known) => known.id === procedure.id)) {
+            result.push(procedure);
+        }
+    });
+    return result;
+}
+
+/**
+ * The input rows for a newly picked procedure: one per parameter, with the value already
+ * entered for that key, else the default of the field. Rows of keys the procedure lacks are dropped.
+ */
+export function prepareMaintenanceProcedureInputs(
+    procedure: MaintenanceProcedureOption,
+    current: { key: string; value: string }[],
+): { key: string; value: string }[] {
+    return procedure.parameters.map((parameter) => {
+        const entered = current.find((row) => row.key === parameter.id)?.value || '';
+        return { key: parameter.id, value: entered.trim() !== '' ? entered : parameter.default };
+    });
 }
 
 /******************************

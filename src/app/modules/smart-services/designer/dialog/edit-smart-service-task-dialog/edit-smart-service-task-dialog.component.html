@@ -725,10 +725,15 @@
           </div>
           <div>
             <mat-form-field appearance="outline" color="accent" class="full-width">
-              <mat-label>Maintenance-Procedure Event-Msg-Name</mat-label>
-              <input matInput [(ngModel)]="watcherWorkerInfo.maintenance_producer" type="text">
-              <mat-error senergyError label="Maintenance-Procedure Event-Msg-Name"></mat-error>
+              <mat-label>Maintenance-Procedure</mat-label>
+              <mtx-select [ngModel]="watcherWorkerInfo.maintenance_producer" (ngModelChange)="selectMaintenanceProcedure($event)"
+                [items]="maintenanceProcedureOptions" bindLabel="label" bindValue="id" appendTo=".ng-select-anchor"
+                matTooltip="a message start event of this model; picking one prepares its Smart-Service Inputs as maintenance inputs">
+              </mtx-select>
+              <mat-error senergyError label="Maintenance-Procedure"></mat-error>
             </mat-form-field>
+            <div *ngIf="maintenanceProcedureProblem() as problem" style="color: var(--app-status-error)">{{problem}}</div>
+            <div *ngIf="maintenanceProcedures.length === 0">The model has no maintenance procedure yet: add a start event with a named message, and define its inputs with "Edit Smart-Service Inputs" on that event.</div>
           </div>
           <div>
             <div class="divider">
@@ -744,9 +749,9 @@
               </mat-form-field>
               <span style="width: 2em"></span>
               <mat-form-field appearance="outline" class="third-width ly-flex" color="accent">
-                <mat-label>Value</mat-label>
+                <mat-label>{{maintenanceInputLabel(inp.key) ? 'Value: ' + maintenanceInputLabel(inp.key) : 'Value'}}</mat-label>
                 <input matInput [(ngModel)]="inp.value" [ngModelOptions]="{standalone: true}"
-                  matTooltip="preferred as json value">
+                  matTooltip="preferred as json value; left empty, the procedure gets the value of the instance">
                 <mat-error senergyError label="Value"></mat-error>
               </mat-form-field>
               <button mat-icon-button color="warn"

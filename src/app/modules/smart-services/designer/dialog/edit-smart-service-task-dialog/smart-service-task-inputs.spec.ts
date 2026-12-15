@@ -29,10 +29,12 @@ import {
     getDefaultStartEvent,
     getImportTypeOutputPathsFormSubElements,
     getIncomingOutputs,
+    getMaintenanceProcedures,
     inputsToProcessStartModel,
     newDeviceRepositoryWorkerInfo,
     newWatcherWorkerInfo,
     padNumber,
+    prepareMaintenanceProcedureInputs,
     processStartModelToInputs,
     watcherWorkerInfoToInputs,
 } from './smart-service-task-inputs';
@@ -187,6 +189,15 @@ describe('smart-service-task-inputs', () => {
             ]);
         });
 
+        // the engine lays the inputs over the start variables of the instance; an empty one would
+        // replace the value of the instance with "" (SNRGY-2402)
+        it('leaves out procedure inputs without a value', () => {
+            const info = newWatcherWorkerInfo();
+            info.maintenance_procedure_inputs = [{ key: 'a', value: '1' }, { key: 'b', value: '' }, { key: 'c', value: '  ' }];
+            expect(watcherWorkerInfoToInputs(info).map((i) => i.name).filter((name) => name.startsWith('watcher.maintenance_procedure_inputs.')))
+                .toEqual(['watcher.maintenance_procedure_inputs.a']);
+        });
+
         it('writes the criteria list for devices by criteria', () => {
             const info = newWatcherWorkerInfo();
             const inputs = watcherWorkerInfoToInputs(info);
@@ -196,6 +207,49 @@ describe('smart-service-task-inputs', () => {
                 ['watcher.hash_type', 'deviceids'],
                 ['watcher.watch_devices_by_criteria', '[]'],
             ]);
+        });
+    });
+
+    describe('maintenance procedures', () => {
+        const field = (id: string, extra: Record<string, unknown> = {}) => ({ id, label: id + ' label', ...extra });
+        const start = (props: Record<string, unknown>) => ({ $type: 'bpmn:StartEvent', ...props });
+        const message = (name?: string) => ({ eventDefinitions: [{ $type: 'bpmn:MessageEventDefinition', messageRef: name === undefined ? undefined : { name } }] });
+        const form = (...fields: unknown[]) => ({ extensionElements: { values: [{ $type: 'camunda:FormData', fields }] } });
+        const taskIn = (flowElements: unknown[], nested = false) => {
+            const process = { $type: 'bpmn:Process', flowElements };
+            const parent = nested ? { $type: 'bpmn:SubProcess', $parent: process } : process;
+            return { id: 'task', businessObject: { $type: 'bpmn:ServiceTask', $parent: parent } } as unknown as BpmnElement;
+        };
+
+        it('lists the message start events of the process with their form fields, as the engine counts them', () => {
+            const procedures = getMaintenanceProcedures(taskIn([
+                start(form(field('main'))),
+                start({ name: 'Refresh', ...message('refresh'), ...form(field('devices', { defaultValue: '[]' }), field('hidden', { properties: { values: [{ id: 'ignore_on_start', value: 'true' }] } })) }),
+                start({ ...message('plain') }),
+                start({ ...message('refresh'), ...form(field('other')) }),
+                start({ ...message('device'), $attrs: { 'senergy:function': 'f' } }),
+                start({ ...message('waits'), $attrs: { 'senergy:messageName': 'x' } }),
+                start({ ...message('${expr}') }),
+                start({ ...message('') }),
+                start({ ...message() }),
+                start({ eventDefinitions: [{ $type: 'bpmn:TimerEventDefinition' }] }),
+                { $type: 'bpmn:IntermediateCatchEvent', ...message('catch') },
+            ]));
+            expect(procedures).toEqual([
+                { id: 'refresh', name: 'Refresh', parameters: [{ id: 'devices', label: 'devices label', default: '[]' }] },
+                { id: 'plain', name: '', parameters: [] },
+            ]);
+        });
+
+        it('reads the process of a task in a sub process, and nothing without a process', () => {
+            expect(getMaintenanceProcedures(taskIn([start(message('p'))], true)).map((p) => p.id)).toEqual(['p']);
+            expect(getMaintenanceProcedures({ id: 'task', incoming: [] } as unknown as BpmnElement)).toEqual([]);
+        });
+
+        it('prepares one row per parameter, keeping entered values and filling empty ones with the default', () => {
+            const procedure = { id: 'p', name: '', parameters: [{ id: 'a', label: '', default: 'da' }, { id: 'b', label: '', default: 'db' }, { id: 'c', label: '', default: '' }] };
+            expect(prepareMaintenanceProcedureInputs(procedure, [{ key: 'a', value: 'kept' }, { key: 'b', value: '' }, { key: 'gone', value: 'x' }]))
+                .toEqual([{ key: 'a', value: 'kept' }, { key: 'b', value: 'db' }, { key: 'c', value: '' }]);
         });
     });
 
