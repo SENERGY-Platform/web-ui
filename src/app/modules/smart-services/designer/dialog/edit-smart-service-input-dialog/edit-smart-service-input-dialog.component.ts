@@ -300,14 +300,23 @@ export class EditSmartServiceInputDialogComponent {
     }
 
     ok(): void {
-        if (this.hasAspectClassCollision()) {
+        if (this.hasAspectClassCollision() || this.abstract.some((input) => this.inputLacksIotSelector(input))) {
             return;
         }
         this.dialogRef.close(this.readAbstractAsDescription());
     }
 
     isValid() {
-        return !this.abstract.some(value => !isValidCamundaVariableName(value.id)) && !this.hasAspectClassCollision();
+        return !this.abstract.some(value => !isValidCamundaVariableName(value.id)) && !this.hasAspectClassCollision()
+            && !this.abstract.some((input) => this.inputLacksIotSelector(input));
+    }
+
+    /**
+     * An IoT input without a selector is written without its iot property, so it would read back as no IoT input and
+     * lose its criteria and EntityOnly; it blocks Save instead.
+     */
+    inputLacksIotSelector(input: AbstractSmartServiceInput): boolean {
+        return Array.isArray(input.iot_selectors) && input.iot_selectors.length === 0;
     }
 
     hasAspectClassCollision(criteria?: SmartServiceCriteria): boolean {
@@ -322,13 +331,19 @@ export class EditSmartServiceInputDialogComponent {
     }
 
     /** Names the inputs that block Save, so the reason is visible without opening any panel; empty if there is none. */
-    aspectClassCollisionHint(): string {
-        const inputs = this.abstract.filter((input) => this.inputHasAspectClassCollision(input));
-        if (inputs.length === 0) {
-            return '';
-        }
-        return 'Save is disabled, aspect class collision in ' + (inputs.length > 1 ? 'inputs ' : 'input ')
+    saveDisabledHint(): string {
+        const named = (inputs: AbstractSmartServiceInput[]) => (inputs.length > 1 ? 'inputs ' : 'input ')
             + inputs.map((input) => input.label || input.id || 'new-input').join(', ');
+        const reasons: string[] = [];
+        const colliding = this.abstract.filter((input) => this.inputHasAspectClassCollision(input));
+        if (colliding.length > 0) {
+            reasons.push('aspect class collision in ' + named(colliding));
+        }
+        const unselected = this.abstract.filter((input) => this.inputLacksIotSelector(input));
+        if (unselected.length > 0) {
+            reasons.push('no IoT selector in ' + named(unselected));
+        }
+        return reasons.length > 0 ? 'Save is disabled, ' + reasons.join('; ') : '';
     }
 }
 

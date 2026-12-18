@@ -26,6 +26,8 @@
             </mat-panel-title>
             @if (inputHasAspectClassCollision(input)) {
               <mat-panel-description style="color: var(--app-status-error)">Aspect class collision</mat-panel-description>
+            } @else if (inputLacksIotSelector(input)) {
+              <mat-panel-description style="color: var(--app-status-error)">No IoT selector</mat-panel-description>
             }
           </mat-expansion-panel-header>
           <div>
@@ -92,7 +94,8 @@
               <div>
                 <mat-form-field appearance="outline" class="full-width" color="accent">
                   <mat-label>IoT-Selectors</mat-label>
-                  <mtx-select [(ngModel)]="input.iot_selectors" multiple appendTo=".ng-select-anchor">
+                  <mtx-select [ngModel]="input.iot_selectors" (ngModelChange)="input.iot_selectors = $event || []" multiple required
+                    appendTo=".ng-select-anchor">
                     <mtx-option value="device">Device</mtx-option>
                     <mtx-option value="device_service_group">Service-Group Device</mtx-option>
                     <mtx-option value="group">Device-Group</mtx-option>
@@ -269,7 +272,7 @@
 </mat-dialog-content>
 
 <mat-dialog-actions class="ly-row ly-align-end-center">
-  @if (aspectClassCollisionHint(); as hint) {
+  @if (saveDisabledHint(); as hint) {
     <span style="color: var(--app-status-error); margin-right: 16px">{{hint}}</span>
   }
   <button mat-raised-button color="primary" (click)="close()">Cancel</button>

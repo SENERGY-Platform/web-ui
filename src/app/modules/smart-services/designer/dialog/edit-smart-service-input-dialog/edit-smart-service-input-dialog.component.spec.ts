@@ -231,4 +231,51 @@ describe('EditSmartServiceInputDialogComponent criteria', () => {
             });
         });
     });
+
+    describe('IoT input without a selector', () => {
+        const criteriaList = '[{"interaction":"event","function_id":"f"}]';
+        const saveLine = () => (fixture.nativeElement.querySelector('mat-dialog-actions > span') as HTMLElement | null)?.textContent?.trim();
+        const headerHint = () => (fixture.nativeElement.querySelector('mat-expansion-panel-header > mat-panel-description') as HTMLElement | null)
+            ?.textContent?.trim();
+
+        it('blocks Save and names the input, so that its criteria are not lost', () => {
+            const component = init([iot, { id: 'criteria_list', value: criteriaList }], undefined, true);
+            component.abstract[0].label = 'Devices';
+            component.abstract[0].iot_selectors = [];
+            fixture.detectChanges();
+            expect(component.isValid()).toBeFalse();
+            expect(headerHint()).toBe('No IoT selector');
+            expect(saveLine()).toBe('Save is disabled, no IoT selector in input Devices');
+            component.ok();
+            expect(dialogRef.close).not.toHaveBeenCalled();
+        });
+
+        it('blocks Save for an input just switched to IoT', () => {
+            const component = init([]);
+            component.useIotSelectors(true, component.abstract[0]);
+            expect(component.isValid()).toBeFalse();
+        });
+
+        it('keeps the criteria once a selector is chosen', () => {
+            const component = init([iot, { id: 'criteria_list', value: criteriaList }]);
+            component.abstract[0].iot_selectors = ['group'];
+            expect(component.isValid()).toBeTrue();
+            component.ok();
+            const written = dialogRef.close.calls.mostRecent().args[0] as SmartServiceInputsDescription;
+            const reread = smartServiceInputsDescriptionToAbstractSmartServiceInput(written);
+            expect(reread[0].iot_selectors).toEqual(['group']);
+            expect(reread[0].criteria_list).toEqual([{ interaction: 'event', function_id: 'f' }]);
+        });
+
+        it('names both reasons when an input also collides', () => {
+            const component = init([], classified, true, [
+                { id: 'a', label: 'A', type: 'string', default_value: '', properties: [iot, { id: 'criteria_list', value: `[{"aspect_ids":["${air}","${water}"]}]` }] },
+                { id: 'b', label: 'B', type: 'string', default_value: '', properties: [iot] },
+            ]);
+            component.abstract[1].iot_selectors = [];
+            fixture.detectChanges();
+            expect(saveLine()).toBe('Save is disabled, aspect class collision in input A; no IoT selector in input B');
+        });
+    });
 });
+
