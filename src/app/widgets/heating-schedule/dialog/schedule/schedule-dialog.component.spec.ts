@@ -208,6 +208,12 @@ describe('zone editor rules', () => {
 });
 
 /** A dialog ref that records close and lets a test fire the backdrop click and the key events. */
+function serviceMock(releaseParameters: string[] | null = []): jasmine.SpyObj<HeatingScheduleService> {
+    const service = jasmine.createSpyObj<HeatingScheduleService>('HeatingScheduleService', ['saveSchedule', 'releaseParameterIds']);
+    service.releaseParameterIds.and.returnValue(of(releaseParameters));
+    return service;
+}
+
 function dialogRefMock() {
     const backdrop = new Subject<MouseEvent>();
     const keys = new Subject<KeyboardEvent>();
@@ -234,7 +240,7 @@ describe('HeatingScheduleDialogComponent zones', () => {
                     },
                 },
                 { provide: DialogsService, useValue: { openConfirmDialog: () => ({ afterClosed: () => of(true) }) } },
-                { provide: HeatingScheduleService, useValue: jasmine.createSpyObj('HeatingScheduleService', ['saveSchedule']) },
+                { provide: HeatingScheduleService, useValue: serviceMock() },
             ],
         })
             .overrideComponent(HeatingScheduleDialogComponent, { set: { imports: [], schemas: [NO_ERRORS_SCHEMA] } })
@@ -318,7 +324,7 @@ describe('HeatingScheduleDialogComponent save', () => {
     beforeEach(async () => {
         dialogRef = dialogRefMock().ref;
         saving = new Subject<boolean>();
-        service = jasmine.createSpyObj<HeatingScheduleService>('HeatingScheduleService', ['saveSchedule']);
+        service = serviceMock();
         service.saveSchedule.and.returnValue(saving);
         await TestBed.configureTestingModule({
             imports: [HeatingScheduleDialogComponent],
@@ -338,7 +344,7 @@ describe('HeatingScheduleDialogComponent save', () => {
     it('cannot be dismissed while the save runs and closes with true after it', () => {
         fixture.componentInstance.save();
 
-        expect(service.saveSchedule).toHaveBeenCalledOnceWith('inst-1', '{"windows":[]}', 17);
+        expect(service.saveSchedule).toHaveBeenCalledOnceWith('inst-1', '{"windows":[]}', 17, {});
         expect(dialogRef.disableClose).toBeTrue();
         fixture.componentInstance.close();
         expect(dialogRef.close).not.toHaveBeenCalled();
@@ -390,7 +396,7 @@ describe('HeatingScheduleDialogComponent windows and closing', () => {
                 { provide: MatDialogRef, useValue: mock.ref },
                 { provide: MAT_DIALOG_DATA, useValue: { instance: { id: 'inst-1' }, zones: stored, setback: 17, thermostats: [{ deviceId: 'urn:a', label: 'A' }] } },
                 { provide: DialogsService, useValue: { openConfirmDialog: confirm } },
-                { provide: HeatingScheduleService, useValue: jasmine.createSpyObj('HeatingScheduleService', ['saveSchedule']) },
+                { provide: HeatingScheduleService, useValue: serviceMock() },
             ],
         })
             .overrideComponent(HeatingScheduleDialogComponent, { set: { imports: [], schemas: [NO_ERRORS_SCHEMA] } })
@@ -510,5 +516,105 @@ describe('HeatingScheduleDialogComponent windows and closing', () => {
         component.close();
 
         expect(confirm).not.toHaveBeenCalled();
+    });
+});
+
+describe('HeatingScheduleDialogComponent manual and warm-up choices', () => {
+    let fixture: ComponentFixture<HeatingScheduleDialogComponent>;
+    let component: HeatingScheduleDialogComponent;
+    let service: jasmine.SpyObj<HeatingScheduleService>;
+    let confirm: jasmine.Spy;
+    let mock: ReturnType<typeof dialogRefMock>;
+
+    const open = async (releaseParameters: string[] | null, parameters: Array<{ id: string; value: unknown }>): Promise<void> => {
+        mock = dialogRefMock();
+        service = serviceMock(releaseParameters);
+        service.saveSchedule.and.returnValue(of(true));
+        confirm = jasmine.createSpy('openConfirmDialog').and.returnValue({ afterClosed: () => of(true) });
+        await TestBed.configureTestingModule({
+            imports: [HeatingScheduleDialogComponent],
+            providers: [
+                { provide: MatDialogRef, useValue: mock.ref },
+                { provide: MAT_DIALOG_DATA, useValue: { instance: { id: 'inst-1', release_id: 'rel-1', parameters }, zones: [{ name: 'Alle', devices: null, windows: [], setback: null }], setback: 17, thermostats: [{ deviceId: 'urn:a', label: 'A' }] } },
+                { provide: DialogsService, useValue: { openConfirmDialog: confirm } },
+                { provide: HeatingScheduleService, useValue: service },
+            ],
+        })
+            .overrideComponent(HeatingScheduleDialogComponent, { set: { imports: [], schemas: [NO_ERRORS_SCHEMA] } })
+            .compileComponents();
+        fixture = TestBed.createComponent(HeatingScheduleDialogComponent);
+        component = fixture.componentInstance;
+        fixture.detectChanges();
+    };
+    const el = (): HTMLElement => fixture.nativeElement;
+
+    it('shows a control only for a parameter the release has', async () => {
+        await open(['schedule', 'setback', 'warmup'], []);
+
+        expect(el().querySelector('.choice.manual')).toBeNull();
+        expect(el().querySelector('.choice.warmup')).not.toBeNull();
+    });
+
+    it('shows no control when the release parameters cannot be loaded', async () => {
+        await open(null, []);
+
+        expect(el().querySelector('.choice')).toBeNull();
+    });
+
+    it('starts on the stored values and on the defaults when the instance has none', async () => {
+        await open(['manual', 'warmup'], [{ id: 'manual', value: '120' }, { id: 'warmup', value: 'plan' }]);
+        expect([component.manual, component.warmup]).toEqual(['120', 'plan']);
+
+        TestBed.resetTestingModule();
+        await open(['manual', 'warmup'], []);
+        expect([component.manual, component.warmup]).toEqual(['next', 'show']);
+    });
+
+    it('writes both values in the one save', async () => {
+        await open(['manual', 'warmup'], []);
+        component.manual = 'enforce';
+        component.warmup = 'plan';
+
+        component.save();
+
+        expect(service.saveSchedule).toHaveBeenCalledOnceWith('inst-1', '{"windows":[]}', 17, { manual: 'enforce', warmup: 'plan' });
+    });
+
+    it('leaves out the value of a parameter the release lacks', async () => {
+        await open(['warmup'], []);
+        component.manual = '60';
+
+        component.save();
+
+        expect(service.saveSchedule.calls.mostRecent().args[3]).toEqual({ warmup: 'show' });
+    });
+
+    it('counts a changed value as a change and asks before it discards it', async () => {
+        await open(['manual', 'warmup'], []);
+        component.close();
+        expect(mock.ref.close).toHaveBeenCalledOnceWith(false);
+        mock.ref.close.calls.reset();
+
+        component.warmup = 'plan';
+        expect(component.changed).toBeTrue();
+        confirm.and.returnValue({ afterClosed: () => of(false) });
+        component.close();
+
+        expect(confirm).toHaveBeenCalledTimes(1);
+        expect(mock.ref.close).not.toHaveBeenCalled();
+
+        component.warmup = 'show';
+        expect(component.changed).toBeFalse();
+        component.manual = '240';
+        expect(component.changed).toBeTrue();
+    });
+
+    it('hints at the location only while it is empty', async () => {
+        await open(['warmup'], [{ id: 'location', value: '' }]);
+        expect(el().querySelector('.location-hint')?.textContent).toContain('Needs the location of the building.');
+
+        TestBed.resetTestingModule();
+        await open(['warmup'], [{ id: 'location', value: '52.5,13.4' }]);
+        expect(el().querySelector('.location-hint')).toBeNull();
     });
 });

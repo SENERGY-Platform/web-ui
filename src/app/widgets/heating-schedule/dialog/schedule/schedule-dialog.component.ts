@@ -31,6 +31,7 @@ import { DialogHeaderComponent } from 'src/app/core/components/dialog-header/dia
 import { DialogsService } from 'src/app/core/services/dialogs.service';
 import { SmartServiceInstanceModel } from 'src/app/modules/smart-services/instances/shared/instances.model';
 import { HeatingPlanError, HeatingWindow, WEEKDAY_NAMES, daysText, minutesOf, overlapDays, temperatureText } from '../../shared/heating-schedule.plan';
+import { HEATING_LOCATION_PARAMETER, HEATING_MANUAL_PARAMETER, HEATING_WARMUP_PARAMETER, HeatingChoices, MANUAL_OPTIONS, WARMUP_OPTIONS } from '../../shared/heating-schedule.model';
 import { HeatingScheduleService } from '../../shared/heating-schedule.service';
 import { HeatingThermostat, HeatingZone, resolveZones, serialiseZones, zoneLabel } from '../../shared/heating-schedule.zones';
 
@@ -237,6 +238,11 @@ export function toWindows(windows: EditableWindow[]): HeatingWindow[] {
     }));
 }
 
+function storedChoice(instance: SmartServiceInstanceModel, id: string, fallback: string): string {
+    const value = (instance.parameters ?? []).find((parameter) => parameter.id === id)?.value;
+    return value === undefined || value === null ? fallback : String(value);
+}
+
 @Component({
     selector: 'senergy-heating-schedule-dialog',
     templateUrl: './schedule-dialog.component.html',
@@ -255,6 +261,14 @@ export class HeatingScheduleDialogComponent {
     readonly maxTemperature = MAX_TEMPERATURE;
 
     readonly thermostats = this.data.thermostats;
+    readonly manualOptions = MANUAL_OPTIONS;
+    readonly warmupOptions = WARMUP_OPTIONS;
+    /** the parameters the release has; empty until loaded or when it cannot be, so no choice is offered for a parameter that may not exist */
+    private releaseParameters: string[] = [];
+    /** the stored value as it is, also when it is none of the options, so that saving does not rewrite it */
+    manual = storedChoice(this.data.instance, HEATING_MANUAL_PARAMETER, 'next');
+    warmup = storedChoice(this.data.instance, HEATING_WARMUP_PARAMETER, 'show');
+    readonly hasLocation = storedChoice(this.data.instance, HEATING_LOCATION_PARAMETER, '').trim() !== '';
     /** empty when a stored window has no form; the widget does not offer the editor then */
     zones: EditableZone[] = toEditableZones(this.data.zones, this.data.setback) ?? [];
     setback: number | null = this.data.setback;
@@ -270,10 +284,31 @@ export class HeatingScheduleDialogComponent {
         this.dialogRef.disableClose = true;
         this.dialogRef.backdropClick().subscribe(() => this.close());
         this.dialogRef.keydownEvents().pipe(filter((event) => event.key === 'Escape')).subscribe(() => this.close());
+        this.service.releaseParameterIds(this.data.instance.release_id).subscribe((ids) => (this.releaseParameters = ids ?? []));
+    }
+
+    get hasManual(): boolean {
+        return this.releaseParameters.includes(HEATING_MANUAL_PARAMETER);
+    }
+
+    get hasWarmup(): boolean {
+        return this.releaseParameters.includes(HEATING_WARMUP_PARAMETER);
+    }
+
+    /** Only the choices the release has; the others stay out of the save. */
+    private choices(): HeatingChoices {
+        const choices: HeatingChoices = {};
+        if (this.hasManual) {
+            choices.manual = this.manual;
+        }
+        if (this.hasWarmup) {
+            choices.warmup = this.warmup;
+        }
+        return choices;
     }
 
     private snapshot(): string {
-        return JSON.stringify({ zones: this.zones, setback: this.setback });
+        return JSON.stringify({ zones: this.zones, setback: this.setback, manual: this.manual, warmup: this.warmup });
     }
 
     get changed(): boolean {
@@ -400,13 +435,14 @@ export class HeatingScheduleDialogComponent {
         }
         const schedule = serialiseZones(toZones(this.zones));
         const setback = this.setback as number;
+        const choices = this.choices();
         this.dialogsService.openConfirmDialog('Save heating schedule', RESTART_NOTE).afterClosed().subscribe((confirmed) => {
             if (!confirmed) {
                 return;
             }
             // a save in flight must end in a reload of the widget, so the dialog cannot be dismissed meanwhile
             this.saving = true;
-            this.service.saveSchedule(this.data.instance.id, schedule, setback).subscribe((saved) => {
+            this.service.saveSchedule(this.data.instance.id, schedule, setback, choices).subscribe((saved) => {
                 this.saving = false;
                 if (saved) {
                     this.dialogRef.close(true);

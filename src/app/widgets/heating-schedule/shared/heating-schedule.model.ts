@@ -21,6 +21,32 @@ export const HEATING_RELEASE_NAME = 'Heizungssteuerung';
 export const HEATING_SCHEDULE_PARAMETER = 'schedule';
 export const HEATING_SETBACK_PARAMETER = 'setback';
 export const HEATING_THERMOSTATS_PARAMETER = 'thermostats';
+export const HEATING_MANUAL_PARAMETER = 'manual';
+export const HEATING_WARMUP_PARAMETER = 'warmup';
+export const HEATING_LOCATION_PARAMETER = 'location';
+
+/** The instance-wide choices of the plan dialog; a key that is absent is not written. */
+export interface HeatingChoices {
+    manual?: string;
+    warmup?: string;
+}
+
+export interface HeatingChoiceOption {
+    value: string;
+    label: string;
+}
+
+export const MANUAL_OPTIONS: HeatingChoiceOption[] = [
+    { value: 'next', label: 'Until the next switch' },
+    { value: '60', label: '1 hour' },
+    { value: '120', label: '2 hours' },
+    { value: '240', label: '4 hours' },
+    { value: 'enforce', label: 'Enforce the plan' },
+];
+export const WARMUP_OPTIONS: HeatingChoiceOption[] = [
+    { value: 'show', label: 'Show only' },
+    { value: 'plan', label: 'Heat earlier' },
+];
 
 export interface HeatingScheduleConfig {
     instanceId: string;

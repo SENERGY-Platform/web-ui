@@ -29,7 +29,7 @@ import { initParameterValues, parametersSatisfied, toSmartServiceParameters } fr
 import { SmartServiceExtendedParameterModel } from 'src/app/modules/smart-services/releases/shared/release.model';
 import { SmartServiceReleasesService } from 'src/app/modules/smart-services/releases/shared/release.service';
 import { HeatingScheduleEditComponent } from '../dialog/edit/edit.component';
-import { HEATING_SCHEDULE_PARAMETER, HEATING_SETBACK_PARAMETER, HEATING_THERMOSTATS_PARAMETER } from './heating-schedule.model';
+import { HEATING_SCHEDULE_PARAMETER, HEATING_SETBACK_PARAMETER, HEATING_THERMOSTATS_PARAMETER, HeatingChoices } from './heating-schedule.model';
 import { HeatingPlanError } from './heating-schedule.plan';
 import { resolveSchedule } from './heating-schedule.zones';
 
@@ -52,11 +52,16 @@ export class HeatingScheduleService {
         }, dialogSize('m'));
     }
 
+    /** The ids of the parameters the release has, or null when they cannot be loaded; older releases lack some of the choices. */
+    releaseParameterIds(releaseId: string): Observable<string[] | null> {
+        return this.releasesService.getReleaseParameters(releaseId).pipe(map((loaded) => loaded === null ? null : loaded.map((parameter) => parameter.id)));
+    }
+
     /**
-     * Writes schedule and setback. The repository replaces the whole parameter list, so the instance is read
+     * Writes schedule, setback and the choices. The repository replaces the whole parameter list, so the instance is read
      * again right before and every other parameter keeps the value it has there, not the one the widget loaded.
      */
-    saveSchedule(instanceId: string, schedule: string, setback: number): Observable<boolean> {
+    saveSchedule(instanceId: string, schedule: string, setback: number, choices: HeatingChoices = {}): Observable<boolean> {
         return this.instancesService.getInstance(instanceId).pipe(
             concatMap((instance) => {
                 if (instance === null) {
@@ -64,13 +69,13 @@ export class HeatingScheduleService {
                     return of(false);
                 }
                 return this.releasesService.getReleaseParameters(instance.release_id).pipe(
-                    concatMap((loaded) => this.write(instance, loaded, schedule, setback)),
+                    concatMap((loaded) => this.write(instance, loaded, schedule, setback, choices)),
                 );
             }),
         );
     }
 
-    private write(instance: SmartServiceInstanceModel, loaded: SmartServiceExtendedParameterModel[] | null, schedule: string, setback: number): Observable<boolean> {
+    private write(instance: SmartServiceInstanceModel, loaded: SmartServiceExtendedParameterModel[] | null, schedule: string, setback: number, choices: HeatingChoices): Observable<boolean> {
         if (loaded === null) {
             snackError(this.snackBar, 'Could not load the smart service parameters!');
             return of(false);
@@ -91,6 +96,13 @@ export class HeatingScheduleService {
         }
         scheduleParameter.value = schedule;
         setbackParameter.value = setback;
+        // a release without the parameter keeps its list as it is, so one save stays one restart
+        for (const [id, value] of Object.entries(choices)) {
+            const choice = parameters.find((parameter) => parameter.id === id);
+            if (choice !== undefined) {
+                choice.value = value;
+            }
+        }
         if (!parametersSatisfied(parameters)) {
             snackError(this.snackBar, 'A parameter of the smart service has no valid value. Edit the smart service to fix it.');
             return of(false);

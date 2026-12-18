@@ -25,6 +25,30 @@
         </mat-form-field>
         <div class="hint">Outside all windows the setback temperature applies, unless a zone has its own. Overlapping windows use the highest temperature. Times are Berlin time.</div>
 
+        @if (hasManual) {
+            <div class="choice manual">
+                <span class="choice-label">Manual change</span>
+                <mat-button-toggle-group [(ngModel)]="manual" aria-label="Manual change">
+                    @for (option of manualOptions; track option.value) {
+                        <mat-button-toggle [value]="option.value">{{ option.label }}</mat-button-toggle>
+                    }
+                </mat-button-toggle-group>
+            </div>
+        }
+        @if (hasWarmup) {
+            <div class="choice warmup">
+                <span class="choice-label">Warm-up</span>
+                <mat-button-toggle-group [(ngModel)]="warmup" aria-label="Warm-up">
+                    @for (option of warmupOptions; track option.value) {
+                        <mat-button-toggle [value]="option.value">{{ option.label }}</mat-button-toggle>
+                    }
+                </mat-button-toggle-group>
+            </div>
+            @if (!hasLocation) {
+                <div class="hint location-hint">Needs the location of the building.</div>
+            }
+        }
+
         @for (zone of zones; track zone; let z = $index) {
             <div class="zone">
                 <div class="row">

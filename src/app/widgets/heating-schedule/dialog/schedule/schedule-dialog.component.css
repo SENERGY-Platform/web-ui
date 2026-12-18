@@ -99,3 +99,23 @@
     margin-top: 8px;
     color: var(--mat-sys-error);
 }
+
+.choice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    margin-top: 12px;
+}
+
+.choice-label {
+    min-width: 110px;
+}
+
+.choice mat-button-toggle-group {
+    flex-wrap: wrap;
+}
+
+.location-hint {
+    margin-top: 4px;
+}

@@ -91,6 +91,27 @@ describe('HeatingScheduleService.saveSchedule', () => {
         ]);
     });
 
+    it('writes the choices in the same update and leaves out one the release lacks', () => {
+        releases.getReleaseParameters.and.returnValue(of([...releaseParameters(), released('warmup', 'Warm-up', {})]));
+        instances.updateInstanceParameters.and.returnValue(of(instance));
+
+        service.saveSchedule('inst-1', '{"windows":[]}', 17, { manual: '60', warmup: 'plan' }).subscribe();
+
+        expect(instances.updateInstanceParameters).toHaveBeenCalledTimes(1);
+        const sent = instances.updateInstanceParameters.calls.mostRecent().args[1];
+        expect(sent.find((parameter) => parameter.id === 'warmup')?.value).toBe('plan');
+        expect(sent.some((parameter) => parameter.id === 'manual')).toBeFalse();
+    });
+
+    it('names the parameters of a release', () => {
+        releases.getReleaseParameters.and.returnValue(of(releaseParameters()));
+        let ids: string[] | null | undefined;
+
+        service.releaseParameterIds('rel-1').subscribe((result) => (ids = result));
+
+        expect(ids).toEqual(['thermostats', 'schedule', 'setback']);
+    });
+
     it('sends the thermostats of several devices as their list next to a zones schedule', () => {
         const several = '["{\\"device_selection\\":{\\"device_id\\":\\"urn:infai:ses:device:a\\",\\"service_id\\":null,\\"path\\":null},\\"label\\":\\"A\\"}","{\\"device_selection\\":{\\"device_id\\":\\"urn:infai:ses:device:b\\",\\"service_id\\":null,\\"path\\":null},\\"label\\":\\"B\\"}"]';
         instances.getInstance.and.returnValue(of(instanceOf(several)));
