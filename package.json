@@ -33,7 +33,7 @@
     "@bpmn-io/properties-panel": "^3.62.0",
     "@joint/core": "^4.3.5",
     "@ng-matero/extensions": "^22.2.0",
-    "@scalar/api-client": "^2.39.1",
+    "@scalar/api-client": "^3.33.0",
     "@types/lodash": "^4.17.28",
     "@webcomponents/custom-elements": "^1.6.1",
     "bpmn-js": "^18.33.1",
