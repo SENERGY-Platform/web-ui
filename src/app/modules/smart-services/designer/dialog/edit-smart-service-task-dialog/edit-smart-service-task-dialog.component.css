@@ -95,3 +95,9 @@
     margin-bottom: 15px;
 }
 
+
+.criteria-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}

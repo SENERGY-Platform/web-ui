@@ -19,7 +19,10 @@ import {
     criteriaAspectsLabel,
     criteriaHasAspectClassCollision,
     criteriaListHasAspectClassCollision,
+    criteriaSelectsEvents,
+    copyCriteriaInto,
     editableCriteria,
+    inputCriteriaOptions,
     setCriteriaAspects,
     SmartServiceCriteria,
     storableCriteria,
@@ -100,6 +103,40 @@ describe('smart-service criteria', () => {
             expect(criteriaListHasAspectClassCollision([{ aspect_ids: [air] }, { aspect_ids: [air, water] }], classified)).toBeTrue();
             expect(criteriaListHasAspectClassCollision([null, 'x', { aspect_ids: [air] }], classified)).toBeFalse();
             expect(criteriaListHasAspectClassCollision({ aspect_ids: [air, water] }, classified)).toBeFalse();
+        });
+    });
+
+    describe('copied from an input (SNRGY-2404)', () => {
+        const inputs = [
+            { id: 'devices', label: 'Devices', criteria_list: [{ interaction: 'request', function_id: 'set' }, { interaction: 'event', function_id: 'get' }] },
+            { id: 'sensor', criteria_list: [{ interaction: 'event+request', function_id: 'measure' }, { function_id: 'any' }] },
+            { id: 'text' },
+            { id: 'broken', criteria_list: 'not a list' as unknown as SmartServiceCriteria[] },
+        ];
+
+        it('offers every criteria of every input, named by the label or else the id', () => {
+            expect(inputCriteriaOptions(inputs).map((o) => [o.input, o.criteria.function_id])).toEqual([
+                ['Devices', 'set'], ['Devices', 'get'], ['sensor', 'measure'], ['sensor', 'any'],
+            ]);
+        });
+
+        it('offers only criteria that select events where events are read', () => {
+            expect(inputCriteriaOptions(inputs, criteriaSelectsEvents).map((o) => o.criteria.function_id)).toEqual(['get', 'measure', 'any']);
+        });
+
+        it('replaces every field of the target, aspects prepared for the picker', () => {
+            const target: SmartServiceCriteria = { interaction: 'request', function_id: 'old', device_class_id: 'dc', aspect_id: '' };
+            copyCriteriaInto(target, { interaction: 'event', function_id: 'f', aspect_id: water, aspect_ids: [air] });
+            expect(target).toEqual({ interaction: 'event', function_id: 'f', aspect_id: water, aspect_ids: [air, water] });
+        });
+
+        it('shares nothing with the input it copies from', () => {
+            const source: SmartServiceCriteria = { interaction: 'event', aspect_id: air, aspect_ids: [air, water] };
+            const target: SmartServiceCriteria = {};
+            copyCriteriaInto(target, source);
+            target.aspect_ids?.pop();
+            target.interaction = 'request';
+            expect(source).toEqual({ interaction: 'event', aspect_id: air, aspect_ids: [air, water] });
         });
     });
 });

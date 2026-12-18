@@ -23,6 +23,7 @@ import { MtxSelectModule } from '@ng-matero/extensions/select';
 import { NoopAnimationsModule } from '@angular/platform-browser/animations';
 import { provideHttpClient, withInterceptorsFromDi } from '@angular/common/http';
 import { By } from '@angular/platform-browser';
+import { MatTooltip } from '@angular/material/tooltip';
 import { of } from 'rxjs';
 import { createSpyFromClass } from 'jasmine-auto-spies';
 import { CriteriaListComponent } from './criteria-list.component';
@@ -33,6 +34,7 @@ import { FunctionsService } from '../../../../metadata/functions/shared/function
 import { DeviceClassesService } from '../../../../metadata/device-classes/shared/device-classes.service';
 import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
 import { DeviceTypeAspectNodeModel } from '../../../../metadata/device-types-overview/shared/device-type.model';
+import { InputCriteriaOption } from '../../shared/smart-service-criteria';
 
 const node = (id: string, name: string): DeviceTypeAspectNodeModel => ({
     id,
@@ -57,7 +59,7 @@ describe('CriteriaListComponent', () => {
     let emitted: string[];
 
     // ngModel hands its value to the aspect select in a microtask, hence the wait for stability
-    async function init(criteriaJson: string, listing: DeviceTypeAspectNodeModel[] = [air, water]) {
+    async function init(criteriaJson: string, listing: DeviceTypeAspectNodeModel[] = [air, water], inputCriteria: InputCriteriaOption[] = [], hint = '') {
         const deviceTypeService = createSpyFromClass(DeviceTypeService);
         deviceTypeService.getAspectNodesWithFunctionOfDevicesOnly.and.returnValue(of(listing));
         const functionsService = createSpyFromClass(FunctionsService);
@@ -79,6 +81,8 @@ describe('CriteriaListComponent', () => {
         fixture = TestBed.createComponent(CriteriaListComponent);
         component = fixture.componentInstance;
         component.criteria_json = criteriaJson;
+        component.inputCriteria = inputCriteria;
+        component.inputCriteriaHint = hint;
         emitted = [];
         component.changed.subscribe((json: string) => emitted.push(json));
         fixture.detectChanges();
@@ -169,6 +173,44 @@ describe('CriteriaListComponent', () => {
         it('marks nothing for aspects without a class', async () => {
             await init(`[{"aspect_ids":["${air.id}","${water.id}"]}]`);
             expect(hints()).toEqual([]);
+        });
+    });
+
+    describe('copy from an input (SNRGY-2404)', () => {
+        const sensor: InputCriteriaOption = {
+            input: 'Sensor',
+            criteria: { interaction: 'event', device_class_id: 'dc', aspect_id: air.id, aspect_ids: [air.id] },
+        };
+        const copyButton = (): HTMLButtonElement => fixture.nativeElement.querySelector('button.copy-from-input');
+        const menuItems = (): HTMLButtonElement[] => Array.from(document.querySelectorAll<HTMLButtonElement>('.mat-mdc-menu-item'));
+
+        it('offers the criteria of the inputs and replaces the criteria with the one picked', async () => {
+            await init('[{"interaction":"request","aspect_id":"","device_class_id":"old"}]', [air, water], [sensor]);
+            copyButton().click();
+            fixture.detectChanges();
+            expect(menuItems().map((item) => item.textContent?.trim())).toEqual(['Sensor: event | Air | dc']);
+            menuItems()[0].click();
+            fixture.detectChanges();
+            await fixture.whenStable();
+            expect(JSON.parse(emitted.pop() as string)).toEqual([{ interaction: 'event', device_class_id: 'dc', aspect_id: air.id, aspect_ids: [air.id] }]);
+            expect(selects()[0].control.value).toEqual([air.id]);
+            expect(sensor.criteria).toEqual({ interaction: 'event', device_class_id: 'dc', aspect_id: air.id, aspect_ids: [air.id] });
+        });
+
+        it('offers a copied aspect the listing lacks under its id', async () => {
+            const gone = 'urn:infai:ses:aspect:gone';
+            await init('[{"interaction":"request"}]', [air, water], [{ input: 'Old', criteria: { aspect_ids: [gone] } }]);
+            component.copyInputCriteria(component.criteriaList[0], component.inputCriteria[0]);
+            fixture.detectChanges();
+            await fixture.whenStable();
+            expect(selects()[0].aspectOptions.map((o) => o.name)).toContain(gone);
+        });
+
+        it('cannot copy without criteria in the inputs, and explains on the button what is offered', async () => {
+            await init('[{"interaction":"request"}]', [air, water], [], 'only events');
+            expect(copyButton().disabled).toBeTrue();
+            const tooltip = fixture.debugElement.query(By.css('button.copy-from-input')).parent?.injector.get(MatTooltip);
+            expect(tooltip?.message).toBe('only events');
         });
     });
 });

@@ -89,3 +89,44 @@ export function criteriaHasAspectClassCollision(criteria: SmartServiceCriteria, 
 export function criteriaListHasAspectClassCollision(criteriaList: unknown, classified: Map<string, AspectClassification>): boolean {
     return Array.isArray(criteriaList) && criteriaList.some((criteria) => criteriaHasAspectClassCollision(criteria, classified));
 }
+
+/** A criteria of a smart-service input, offered for copying into the criteria of a task (SNRGY-2404). */
+export interface InputCriteriaOption {
+    /** the label of the input, or its id without one */
+    input: string;
+    criteria: SmartServiceCriteria;
+}
+
+/**
+ * Whether a criteria finds services that send events. The automation-engine reads a missing interaction of an
+ * analytics criteria as event, and device-selection lets event+request through where event is asked for.
+ */
+export function criteriaSelectsEvents(criteria: SmartServiceCriteria): boolean {
+    return !criteria.interaction || criteria.interaction === 'event' || criteria.interaction === 'event+request';
+}
+
+/**
+ * Every criteria of the inputs, one option each, in the order of the inputs. An input whose list is malformed
+ * offers nothing.
+ */
+export function inputCriteriaOptions(
+    inputs: { id: string; label?: string; criteria_list?: SmartServiceCriteria[] }[],
+    accept: (criteria: SmartServiceCriteria) => boolean = () => true,
+): InputCriteriaOption[] {
+    return inputs.flatMap((input) =>
+        (Array.isArray(input.criteria_list) ? input.criteria_list : [])
+            .filter((criteria) => criteria !== null && typeof criteria === 'object' && accept(criteria))
+            .map((criteria) => ({ input: input.label || input.id, criteria })),
+    );
+}
+
+/**
+ * Makes the target a copy of the source, in place so that an open panel stays open. The copy shares no list with
+ * the source: the source belongs to an input of the start event, which the dialog writes back on save.
+ */
+export function copyCriteriaInto(target: SmartServiceCriteria, source: SmartServiceCriteria): void {
+    for (const key of Object.keys(target) as (keyof SmartServiceCriteria)[]) {
+        delete target[key];
+    }
+    Object.assign(target, editableCriteria(source));
+}

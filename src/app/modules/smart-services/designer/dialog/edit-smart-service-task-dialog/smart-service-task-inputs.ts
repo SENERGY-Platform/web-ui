@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { SmartServiceTaskInputDescription } from '../../shared/designer.model';
+import { SmartServiceInputsDescription, SmartServiceTaskInputDescription } from '../../shared/designer.model';
 import {
     BpmnBusinessObject,
     BpmnElement,
@@ -24,6 +24,7 @@ import {
 } from '../../../../processes/designer/shared/designer.model';
 import { ImportTypeContentVariableModel } from '../../../../imports/import-types/shared/import-types.model';
 import { editableCriteria, SmartServiceCriteria, storableCriteria } from '../../shared/smart-service-criteria';
+import { findStartElement, readSmartServiceInputs } from '../../smart-service-properties-provider/smart-service-writers';
 
 /*
  * Pure conversions between the flat input list of a smart-service task and the models the
@@ -473,6 +474,20 @@ function getImportTypeOutputPaths(importOutputs: ImportTypeContentVariableModel,
 
 export function getDefaultStartEvent(elements: BpmnBusinessObject[] | undefined): BpmnBusinessObject | undefined {
     return elements?.find(e => e.$type === 'bpmn:StartEvent' && !e?.eventDefinitions);
+}
+
+/**
+ * The inputs of the default start event, for a task behind a start event with an event definition (a maintenance
+ * procedure), as getIncomingOutputs offers the IoT selections of that event there too. Empty for a task behind the
+ * default start event, whose inputs the dialog already has.
+ */
+export function defaultStartInputsBehindEventStart(element: BpmnElement): SmartServiceInputsDescription {
+    const start = findStartElement(element)?.businessObject;
+    if (!start?.eventDefinitions) {
+        return { inputs: [] };
+    }
+    const defaultStart = getDefaultStartEvent(start.$parent?.flowElements);
+    return defaultStart ? readSmartServiceInputs(defaultStart) : { inputs: [] };
 }
 
 export function getIncomingOutputs(element: BpmnElement, done: BpmnElement[] = []): Map<string, BpmnParameterWithLabel[]> {

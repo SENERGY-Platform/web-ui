@@ -32,7 +32,7 @@ import { DeviceTypeService } from '../../../../metadata/device-types-overview/sh
 import { DeviceClassesService } from '../../../../metadata/device-classes/shared/device-classes.service';
 import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
 import { DeviceTypeAspectNodeModel } from '../../../../metadata/device-types-overview/shared/device-type.model';
-import { SmartServiceTaskDescription, SmartServiceTaskInputDescription } from '../../shared/designer.model';
+import { SmartServiceInputsDescription, SmartServiceTaskDescription, SmartServiceTaskInputDescription } from '../../shared/designer.model';
 import { ParseModel } from '../../../../data/flow-repo/shared/parse.model';
 import { BpmnElement } from '../../../../processes/designer/shared/designer.model';
 import {
@@ -64,7 +64,8 @@ describe('EditSmartServiceTaskDialogComponent criteria', () => {
     let fixture: ComponentFixture<EditSmartServiceTaskDialogComponent>;
 
     function init(inputs: SmartServiceTaskInputDescription[], listing: DeviceTypeAspectNodeModel[] = [air, water], topic = 'watcher', render = false,
-        incoming: { source: BpmnElement }[] = [], operators: ParseModel[] = [], prepared?: V2DeploymentsPreparedModel) {
+        incoming: { source: BpmnElement }[] = [], operators: ParseModel[] = [], prepared?: V2DeploymentsPreparedModel,
+        smartServiceInputs: SmartServiceInputsDescription = { inputs: [] }) {
         dialogRef = createSpyFromClass<MatDialogRef<EditSmartServiceTaskDialogComponent>>(MatDialogRef);
         const deviceTypeService = createSpyFromClass(DeviceTypeService);
         deviceTypeService.getAspectNodesWithFunctionOfDevicesOnly.and.returnValue(of(listing));
@@ -87,7 +88,7 @@ describe('EditSmartServiceTaskDialogComponent criteria', () => {
             deploymentsService.getPreparedDeployments.and.returnValue(of(prepared));
         }
 
-        const info: SmartServiceTaskDescription = { name: 'task', topic, inputs, outputs: [], smartServiceInputs: { inputs: [] } };
+        const info: SmartServiceTaskDescription = { name: 'task', topic, inputs, outputs: [], smartServiceInputs };
         TestBed.configureTestingModule({
             schemas: [NO_ERRORS_SCHEMA],
             imports: [EditSmartServiceTaskDialogComponent],
@@ -490,6 +491,73 @@ describe('EditSmartServiceTaskDialogComponent criteria', () => {
         it('takes the name of the model when the task had none', () => {
             init([{ name: modelKey, type: 'text', value: 'm1' }], [air, water], 'process_deployment', false, [], [], prepared('m1', 'Model One'));
             expect(component.processProcessName).toBe('Model One');
+        });
+    });
+
+    describe('copy criteria from an input (SNRGY-2404)', () => {
+        const setLamp = { interaction: 'request', function_id: 'set', device_class_id: 'lamp' };
+        const getAir = { interaction: 'event', function_id: 'get', aspect_id: air.id, aspect_ids: [air.id] };
+        const field = (id: string, label: string, criteria: object[]) => ({
+            id, label, type: 'string', default_value: '',
+            properties: [{ id: 'iot', value: 'device' }, { id: 'criteria_list', value: JSON.stringify(criteria) }],
+        });
+        const startInputs = (): SmartServiceInputsDescription => ({ inputs: [field('devices', 'Devices', [setLamp, getAir])] });
+        const open = (topic = 'watcher', render = false, incoming: { source: BpmnElement }[] = [], own = startInputs()) =>
+            init([{ name: watchKey, type: 'text', value: '[{"interaction":"request","function_id":"old"}]' }], [air, water], topic, render,
+                incoming, [], undefined, own);
+        const saved = () => dialogRef.close.calls.mostRecent().args[0] as SmartServiceTaskDescription;
+
+        it('offers every criteria to the watcher, and to analytics only those that select events', () => {
+            open();
+            expect(component.watcherInputCriteria.map((o) => [o.input, o.criteria.function_id])).toEqual([['Devices', 'set'], ['Devices', 'get']]);
+            expect(component.analyticsInputCriteria.map((o) => o.criteria.function_id)).toEqual(['get']);
+        });
+
+        it('writes the copy as the watcher criteria and leaves the input unchanged, also after editing the copy', () => {
+            open();
+            component.copyInputCriteria(watched()[0], component.watcherInputCriteria[1]);
+            component.setAspects(watched()[0], [water.id]);
+            expect(JSON.parse(savedWatcherCriteria() as string)).toEqual([
+                { interaction: 'event', function_id: 'get', aspect_id: water.id, aspect_ids: [water.id] },
+            ]);
+            const criteriaList = saved().smartServiceInputs.inputs[0].properties.find((p) => p.id === 'criteria_list')?.value;
+            expect(JSON.parse(criteriaList as string)).toEqual([setLamp, getAir]);
+        });
+
+        it('copies through the menu of a watcher criteria', () => {
+            open('watcher', true);
+            fixture.detectChanges();
+            const button = fixture.nativeElement.querySelector('button.copy-from-input') as HTMLButtonElement;
+            expect(button.disabled).toBeFalse();
+            button.click();
+            fixture.detectChanges();
+            const items = Array.from(document.querySelectorAll<HTMLButtonElement>('.mat-mdc-menu-item'));
+            expect(items.map((item) => item.textContent?.trim())).toEqual(['Devices: request | lamp | set', 'Devices: event | Air | get']);
+            items[1].click();
+            expect(watched()).toEqual([getAir]);
+        });
+
+        it('offers nothing to copy without criteria in the inputs', () => {
+            open('watcher', true, [], { inputs: [] });
+            fixture.detectChanges();
+            expect((fixture.nativeElement.querySelector('button.copy-from-input') as HTMLButtonElement).disabled).toBeTrue();
+        });
+
+        it('offers the inputs of the default start event to a task behind a maintenance procedure', () => {
+            const defaultStart = {
+                $type: 'bpmn:StartEvent',
+                extensionElements: { values: [{ $type: 'camunda:FormData', fields: [{
+                    id: 'sensors', label: 'Sensors',
+                    properties: { values: [{ id: 'iot', value: 'device' }, { id: 'criteria_list', value: JSON.stringify([getAir]) }] },
+                }] }] },
+            };
+            const procedure = { $type: 'bpmn:StartEvent', eventDefinitions: [{ $type: 'bpmn:MessageEventDefinition' }] } as Record<string, unknown>;
+            procedure['$parent'] = { flowElements: [procedure, defaultStart] };
+            open('watcher', false, [{ source: { id: 'Procedure', businessObject: procedure } as unknown as BpmnElement }],
+                { inputs: [field('devices', 'Devices', [setLamp])] });
+            expect(component.watcherInputCriteria.map((o) => [o.input, o.criteria.function_id])).toEqual([['Devices', 'set'], ['Sensors', 'get']]);
+            component.ok();
+            expect(saved().smartServiceInputs.inputs.map((input) => input.id)).toEqual(['devices']);
         });
     });
 });

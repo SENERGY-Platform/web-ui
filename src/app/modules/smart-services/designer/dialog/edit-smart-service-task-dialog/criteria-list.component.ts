@@ -29,9 +29,11 @@ import { DeviceClassesService } from '../../../../metadata/device-classes/shared
 import { FunctionsPermSearchModel } from '../../../../metadata/functions/shared/functions-perm-search.model';
 import { AspectClassification, aspectTreeFromAspectNodes, classifyAspects, withStoredAspects } from '../../../../../core/components/aspect-select/aspect-select.model';
 import {
+    copyCriteriaInto,
     criteriaAspectsLabel,
     criteriaHasAspectClassCollision,
     editableCriteria,
+    InputCriteriaOption,
     setCriteriaAspects,
     SmartServiceCriteria,
     storableCriteria,
@@ -43,6 +45,8 @@ import { FormsModule } from '@angular/forms';
 import { MatErrorMessagesDirective } from '../../../../../core/directives/matError.directive';
 import { AspectSelectComponent } from '../../../../../core/components/aspect-select/aspect-select.component';
 import { MatButton } from '@angular/material/button';
+import { MatMenu, MatMenuItem, MatMenuTrigger } from '@angular/material/menu';
+import { MatTooltip } from '@angular/material/tooltip';
 import { PagedSelectConfig, PagedSelectDirective } from '../../../../../core/components/paged-select/paged-select.directive';
 import { DeviceGroupsService } from '../../../../devices/device-groups/shared/device-groups.service';
 import { forkJoin } from 'rxjs';
@@ -53,7 +57,7 @@ import { map } from 'rxjs/operators';
     templateUrl: './criteria-list.component.html',
     styleUrls: ['./criteria-list.component.css'],
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, MatExpansionPanelDescription, MatFormField, MatLabel, MtxSelect, FormsModule, MtxOption, MatError, MatErrorMessagesDirective, AspectSelectComponent, MatButton, PagedSelectDirective]
+    imports: [MatAccordion, MatExpansionPanel, MatExpansionPanelHeader, MatExpansionPanelTitle, MatExpansionPanelDescription, MatFormField, MatLabel, MtxSelect, FormsModule, MtxOption, MatError, MatErrorMessagesDirective, AspectSelectComponent, MatButton, PagedSelectDirective, MatMenu, MatMenuItem, MatMenuTrigger, MatTooltip]
 })
 export class CriteriaListComponent implements OnInit {
     private functionsService = inject(FunctionsService);
@@ -63,6 +67,10 @@ export class CriteriaListComponent implements OnInit {
 
 
     @Input() criteria_json = '[]';
+    /** criteria of the smart-service inputs, offered to copy into a criteria of the list (SNRGY-2404) */
+    @Input() inputCriteria: InputCriteriaOption[] = [];
+    /** explains which criteria are offered for copying */
+    @Input() inputCriteriaHint = '';
     @Output() changed: EventEmitter<string> = new EventEmitter<string>();
 
     /*
@@ -108,6 +116,9 @@ export class CriteriaListComponent implements OnInit {
             this.nameFunctions(this.criteriaList.map((criteria) => criteria?.function_id));
             this.nameDeviceClasses(this.criteriaList.map((criteria) => criteria?.device_class_id));
         }
+        // the names of the offered criteria, for the items of the copy menu
+        this.nameFunctions(this.inputCriteria.map((option) => option.criteria.function_id));
+        this.nameDeviceClasses(this.inputCriteria.map((option) => option.criteria.device_class_id));
         this.rebuildAspects();
     }
 
@@ -117,6 +128,13 @@ export class CriteriaListComponent implements OnInit {
 
     setAspects(criteria: SmartServiceCriteria, aspectIds: string[] | null) {
         setCriteriaAspects(criteria, aspectIds);
+        this.emitUpdate();
+    }
+
+    /** Copies the criteria of an input into one of the list, once; a later change of the input is not followed. */
+    copyInputCriteria(criteria: SmartServiceCriteria, option: InputCriteriaOption) {
+        copyCriteriaInto(criteria, option.criteria);
+        this.rebuildAspects();
         this.emitUpdate();
     }
 

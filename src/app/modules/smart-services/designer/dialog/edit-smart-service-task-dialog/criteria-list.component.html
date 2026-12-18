@@ -63,11 +63,23 @@
             </mat-form-field>
           </div>
         </div>
-        <div>
+        <div class="criteria-actions">
           <button mat-raised-button color="accent"
             (click)="criteriaList = removeCriteria(criteriaList, i); emitUpdate()">
             Remove Criteria
           </button>
+          <!-- the tooltip sits on a wrapper: a disabled button receives no pointer events -->
+          <span [matTooltip]="inputCriteriaHint">
+            <button mat-stroked-button color="accent" class="copy-from-input" [matMenuTriggerFor]="copyMenu"
+              [disabled]="inputCriteria.length === 0">
+              Copy from Input
+            </button>
+          </span>
+          <mat-menu #copyMenu="matMenu">
+            @for (option of inputCriteria; track option) {
+              <button mat-menu-item (click)="copyInputCriteria(criteria, option)">{{option.input}}: {{criteriaToLabel(option.criteria)}}</button>
+            }
+          </mat-menu>
         </div>
       </div>
     </mat-expansion-panel>

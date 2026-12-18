@@ -412,14 +412,14 @@
                           <div *ngIf="analyticsInputMatchesIotCriteria(input, flowInput.id, port)">
                             <mat-divider [inset]="true"></mat-divider>
                             <h4 class="mat-h4">Criteria</h4>
-                            <senergy-criteria-list (changed)="input.value = $event"
-                              [criteria_json]="input.value"></senergy-criteria-list>
+                            <senergy-criteria-list (changed)="input.value = $event" [criteria_json]="input.value"
+                              [inputCriteria]="analyticsInputCriteria" [inputCriteriaHint]="analyticsInputCriteriaHint"></senergy-criteria-list>
                           </div>
                           <div *ngIf="analyticsInputMatchesIotServiceCriteria(input, flowInput.id, port)">
                             <mat-divider [inset]="true"></mat-divider>
                             <h4 class="mat-h4">Service-Criteria</h4>
-                            <senergy-criteria-list (changed)="input.value = $event"
-                              [criteria_json]="input.value"></senergy-criteria-list>
+                            <senergy-criteria-list (changed)="input.value = $event" [criteria_json]="input.value"
+                              [inputCriteria]="analyticsInputCriteria" [inputCriteriaHint]="analyticsInputCriteriaHint"></senergy-criteria-list>
                           </div>
                         </ng-container>
                       </div>
@@ -826,10 +826,19 @@
                       </mat-form-field>
                     </div>
                   </div>
-                  <div>
+                  <div class="criteria-actions">
                     <button mat-raised-button color="accent"
                       (click)="watcherWorkerInfo.devices_by_criteria.criteria = removeCriteria(watcherWorkerInfo.devices_by_criteria.criteria, i)">Remove
                       Criteria</button>
+                    <!-- the tooltip sits on a wrapper: a disabled button receives no pointer events -->
+                    <span [matTooltip]="watcherInputCriteriaHint">
+                      <button mat-stroked-button color="accent" class="copy-from-input" [matMenuTriggerFor]="watcherCopyMenu"
+                        [disabled]="watcherInputCriteria.length === 0">Copy from Input</button>
+                    </span>
+                    <mat-menu #watcherCopyMenu="matMenu">
+                      <button mat-menu-item *ngFor="let option of watcherInputCriteria"
+                        (click)="copyInputCriteria(criteria, option)">{{option.input}}: {{criteriaToLabel(option.criteria)}}</button>
+                    </mat-menu>
                   </div>
                 </div>
               </mat-expansion-panel>

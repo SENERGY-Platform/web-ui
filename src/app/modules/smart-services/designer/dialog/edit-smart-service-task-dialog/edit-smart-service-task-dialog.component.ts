@@ -71,6 +71,10 @@ import {
     criteriaAspectsLabel,
     criteriaHasAspectClassCollision,
     criteriaListHasAspectClassCollision,
+    criteriaSelectsEvents,
+    copyCriteriaInto,
+    InputCriteriaOption,
+    inputCriteriaOptions,
     setCriteriaAspects,
     SmartServiceCriteria,
     storableCriteria,
@@ -103,6 +107,7 @@ import {
     analyticsOperatorSelection,
     applyDeviceRepositoryInputs,
     applyWatcherInputs,
+    defaultStartInputsBehindEventStart,
     deviceConnectionSelection,
     DeviceRepositoryWorkerInfo,
     deviceRepositoryWorkerInfoToInputs,
@@ -175,6 +180,17 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
     processStart: ProcessStartModel = { deployment_id: '', wait_for_gateway: '', inputs: [] };
 
     smartServiceInputs: AbstractSmartServiceInput[] = [];
+    /** the inputs of the default start event behind a maintenance procedure, read once when the dialog opens */
+    private defaultStartInputs: AbstractSmartServiceInput[] = [];
+    /** the criteria of the inputs, offered to copy into a watcher criteria (SNRGY-2404) */
+    watcherInputCriteria: InputCriteriaOption[] = [];
+    /** as watcherInputCriteria, but only those that select events, which an analytics operator reads */
+    analyticsInputCriteria: InputCriteriaOption[] = [];
+    readonly watcherInputCriteriaHint = 'Replaces this criteria with a criteria of a smart-service input, once: a later change of the input '
+        + 'is not carried over. Offered are the inputs with criteria of the start event this task follows.';
+    readonly analyticsInputCriteriaHint = 'Replaces this criteria with a criteria of a smart-service input, once: a later change of the input '
+        + 'is not carried over. Only criteria with the interaction event or event+request are offered, or without one, which is read as '
+        + 'event: the operator reads the events of the devices.';
 
     smartServiceBpmnElement: BpmnElement;
 
@@ -225,6 +241,8 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
         this.infoKey = this.result.inputs.find(value => value.name === 'info.key')?.value || '';
         this.processStart = inputsToProcessStartModel(this.result.inputs);
         this.smartServiceInputs = smartServiceInputsDescriptionToAbstractSmartServiceInput(dialogParams.info.smartServiceInputs);
+        this.defaultStartInputs = smartServiceInputsDescriptionToAbstractSmartServiceInput(defaultStartInputsBehindEventStart(dialogParams.element));
+        this.listInputCriteria();
         applyDeviceRepositoryInputs(this.deviceRepositoryWorkerInfo, dialogParams.info.inputs);
         applyWatcherInputs(this.watcherWorkerInfo, dialogParams.info.inputs);
         this.maintenanceProcedures = getMaintenanceProcedures(dialogParams.element);
@@ -239,11 +257,7 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
         this.deviceTypesService.getAspectNodesWithFunctionOfDevicesOnly().subscribe((nodes: DeviceTypeAspectNodeModel[]) => {
             this.aspectNodes = nodes;
             this.aspectNames = new Map(nodes.map((node) => [node.id, node.name]));
-            // offered under its id rather than dropped: the watcher criteria are written back whole on save
-            const watched = this.watcherWorkerInfo.devices_by_criteria.criteria;
-            const stored = Array.isArray(watched) ? watched.flatMap((c) => c?.aspect_ids || []) : [];
-            this.aspects = withStoredAspects(aspectTreeFromAspectNodes(nodes), stored);
-            this.classified = classifyAspects(this.aspects);
+            this.rebuildAspects();
         });
         const processModelId = this.result.inputs.find(value => value.name === 'process_deployment.process_model_id')?.value || '';
         if (processModelId !== '') {
@@ -733,6 +747,7 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
 
             if (!this.smartServiceInputs.find(v => v.id === newField.id) && !current.find(v => v.name === newField.id)) {
                 this.smartServiceInputs.push(newField);
+                this.listInputCriteria();
                 current.push({ name: newField.id, value: '', label: newField.label });
                 this.availableProcessVariables.set('iot_form_fields', current);
                 this.availableProcessIotSelections = this.getAvailableProcessIotSelections();
@@ -1272,6 +1287,28 @@ export class EditSmartServiceTaskDialogComponent implements OnInit {
 
     setAspects(criteria: SmartServiceCriteria, aspectIds: string[] | null) {
         setCriteriaAspects(criteria, aspectIds);
+    }
+
+    /** The criteria of the inputs, a field each so that an open menu keeps its items between checks. */
+    private listInputCriteria() {
+        const inputs = this.smartServiceInputs.concat(
+            this.defaultStartInputs.filter((input) => !this.smartServiceInputs.some((own) => own.id === input.id)));
+        this.watcherInputCriteria = inputCriteriaOptions(inputs);
+        this.analyticsInputCriteria = inputCriteriaOptions(inputs, criteriaSelectsEvents);
+    }
+
+    /** Copies the criteria of an input into a watcher criteria, once; a later change of the input is not followed. */
+    copyInputCriteria(criteria: SmartServiceCriteria, option: InputCriteriaOption) {
+        copyCriteriaInto(criteria, option.criteria);
+        this.rebuildAspects();
+    }
+
+    /** A stored aspect the listing lacks is offered under its id rather than dropped: the watcher criteria are written back whole on save. */
+    private rebuildAspects() {
+        const watched = this.watcherWorkerInfo.devices_by_criteria.criteria;
+        const stored = Array.isArray(watched) ? watched.flatMap((c) => c?.aspect_ids || []) : [];
+        this.aspects = withStoredAspects(aspectTreeFromAspectNodes(this.aspectNodes), stored);
+        this.classified = classifyAspects(this.aspects);
     }
 
     criteriaToLabel(criteria: SmartServiceCriteria): string {
