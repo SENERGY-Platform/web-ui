@@ -181,7 +181,7 @@ export function mapSnapshot(map: Map, attribution?: string): Promise<string> {
                 }
                 canvas.width = Math.round(size[0]);
                 canvas.height = Math.round(size[1]);
-                map.getViewport().querySelectorAll<HTMLCanvasElement>('.ol-layer canvas, canvas.ol-layer').forEach(layer => {
+                map.getViewport()?.querySelectorAll<HTMLCanvasElement>('.ol-layer canvas, canvas.ol-layer').forEach(layer => {
                     if (layer.width === 0) {
                         return;
                     }
