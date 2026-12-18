@@ -114,6 +114,13 @@
     "dompurify": "^3.5.0",
     "unzipper": "^0.12.5",
     "ws": "^8.23.0",
+    "terser": "^5.51.3",
+    "postcss-modules-local-by-default": {
+      "postcss-selector-parser": "^7.1.6"
+    },
+    "postcss-modules-scope": {
+      "postcss-selector-parser": "^7.1.6"
+    },
     "karma": {
       "body-parser": "^1.20.9"
     },
@@ -121,7 +128,11 @@
       "body-parser": "^2.4.0"
     },
     "@angular-devkit/build-angular": {
-      "http-proxy-middleware": "4.2.2"
+      "http-proxy-middleware": "4.2.2",
+      "semver": "7.8.6"
+    },
+    "@angular/build": {
+      "semver": "7.8.6"
     }
   }
 }
