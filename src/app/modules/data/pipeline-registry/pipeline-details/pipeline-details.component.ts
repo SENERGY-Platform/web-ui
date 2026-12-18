@@ -119,6 +119,7 @@ export class PipelineDetailsComponent implements OnInit {
         return this.showAll || topic.filterType === 'DeviceId' || topic.filterValue.split(':').length === 2;
     }
 
+    // filterValue is '<operator id>:<pipeline id>', see OperatorInputTopic.filterValue
     getOperatorPipelineStr(filterValue: string) {
         const splitted = filterValue.split(':');
         if (splitted.length !== 2) {

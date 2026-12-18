@@ -62,6 +62,8 @@ export interface PipelineOperatorModel {
 export interface OperatorInputTopic {
     name: string;
     filterType: string;
+    // for 'OperatorId' '<operator id>:<pipeline id>' (a bare operator id means the same pipeline); the opposite
+    // order of an export Filter, see NodeInput.filterIds in pipeline-request.model.ts
     filterValue: string;
     devices: string[];
     mappings: InputTopicsMapping[];

@@ -37,6 +37,9 @@ export interface NodeModel {
 
 export interface NodeInput {
     filterType: string; // 'deviceId' or 'operatorId'
+    // for 'operatorId' each entry is '<operator id>:<pipeline id>', joined by ','. The export Filter and the
+    // process deployment filter_ids use the opposite order ('<pipeline id>:<operator id>'); the parts must not be
+    // copied between them unchanged, the receiving service rejects swapped parts by default.
     filterIds: string;
     topicName: string;
     values: NodeValue[];

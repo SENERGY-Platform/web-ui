@@ -221,6 +221,7 @@ function buildNode(node: NodeFormValue): NodeModel {
     joinedPipelineFilters.forEach((filter) =>
         nodeModel.inputs?.push({
             filterType: 'operatorId',
+            // operator first; see NodeInput.filterIds
             filterIds: filter.filters.map((f) => f.operatorId + ':' + f.pipelineId).join(','),
             topicName: filter.topic,
             values: filter.values,

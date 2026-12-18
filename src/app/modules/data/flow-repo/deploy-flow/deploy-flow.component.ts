@@ -429,6 +429,7 @@ export class DeployFlowComponent implements OnInit {
             // Fill previous pipeline selections
             inputTopics.forEach((inputTopic) => {
                 if (inputTopic.filterType === 'OperatorId') {
+                    // operator first, the opposite of an export Filter; see NodeInput.filterIds
                     const split = inputTopic.filterValue.split(':');
                     if (split.length !== 2) {
                         console.error('Unexpected filterValue not in format operatorId:pipelineId', inputTopic.filterValue);

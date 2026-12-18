@@ -25,6 +25,9 @@ export interface ExportResponseModel {
 
 export interface ExportModel {
     ID: string | undefined;
+    // for FilterType 'operatorId' '<pipeline id>:<operator id>'. The flow engine pipeline request
+    // (NodeInput.filterIds) uses the opposite order; the parts must not be copied between them unchanged,
+    // the receiving service rejects swapped parts by default.
     Filter: string;
     FilterType: string | undefined;
     Name: string | undefined;

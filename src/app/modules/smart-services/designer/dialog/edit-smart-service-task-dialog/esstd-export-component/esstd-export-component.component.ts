@@ -71,6 +71,7 @@ export class EsstdExportComponentComponent implements OnInit {
                     this.getImportPaths(this.availableProcessVariables.get('import_selection_raw')![0].value);
                     break;
                 case OPERATOR_ID:
+                    // Filter is '<pipeline id>:<operator id>', see ExportModel.Filter
                     this.getOperatorPaths(this.availableProcessVariables.get('flow_selection_raw')![0].value,
                         this.exportRequest.Filter.split(':')[1]);
             }

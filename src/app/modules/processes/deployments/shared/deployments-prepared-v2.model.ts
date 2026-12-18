@@ -124,7 +124,8 @@ export interface V2DeploymentsPreparedSelectionModel {
     selected_import_id: string | null;
     // the output of an analytics operator (filter_type 'operatorId', filter_ids '<pipeline id>:<operator id>')
     // or the connection state of a device (filter_type 'connectionState', filter_ids '<device id>'); the
-    // automation-engine ignores the topic of both
+    // automation-engine ignores the topic of both. The flow engine pipeline request uses the opposite order for
+    // an operator ('<operator id>:<pipeline id>'); the parts must not be copied between them unchanged
     selected_generic_event_source?: GenericEventSourceModel | null;
     selected_path: DeploymentsSelectionPathOptionModel | null;
     show?: boolean;

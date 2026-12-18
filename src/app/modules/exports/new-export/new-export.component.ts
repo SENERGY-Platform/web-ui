@@ -289,6 +289,7 @@ export class NewExportComponent implements OnInit {
                         }
                     });
                 } else if (exp.FilterType === 'operatorId') {
+                    // Filter is '<pipeline id>:<operator id>', see ExportModel.Filter
                     this.exportForm.patchValue({selector: 'pipe'});
                     this.disableUnusedSources('pipe');
                     this.reportMissingSource('Pipeline', exp.Filter.split(':')[0], this.pipelines.some((pipeline) => pipeline.id === exp.Filter.split(':')[0]));
@@ -395,6 +396,7 @@ export class NewExportComponent implements OnInit {
                 this.export.Topic = raw.service.id.replace(/#/g, '_').replace(/:/g, '_');
             } else if (raw.selector === 'pipe' && raw.pipeline && this.operator.id) {
                 this.export.EntityName = this.operator.id;
+                // pipeline first, the opposite of the flow engine filterIds; see ExportModel.Filter
                 this.export.Filter = raw.pipeline.id + ':' + this.operator.id;
                 this.export.FilterType = 'operatorId';
                 this.export.ServiceName = this.operator.name;
