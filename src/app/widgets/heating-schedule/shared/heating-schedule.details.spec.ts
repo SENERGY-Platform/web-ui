@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { parseHeatingPlan } from './heating-schedule.plan';
 import { DeviceTypeModel } from 'src/app/modules/metadata/device-types-overview/shared/device-type.model';
 import {
     AIR_ASPECT,
@@ -33,9 +34,12 @@ import {
     lowBatteries,
     manualOverride,
     manualLineText,
+    manualStart,
     matchValueSources,
+    parseManualStage,
     meanRoom,
     readCommands,
+    setPointReports,
     valuesFromResponses,
     zoneHeating,
     zoneSentence,
@@ -87,6 +91,19 @@ describe('heating schedule device details', () => {
 
             const split = matchValueSources('d1', deviceType(service('set', setPoint), service('get', setPoint, room)));
             expect(split.map((s) => [s.kind, s.serviceId])).toEqual([['room', 'get'], ['target', 'set']]);
+        });
+
+        it('names the column of a Celsius set point by the path of its variable, and none otherwise', () => {
+            const setPoint = (characteristic: string | undefined) => ({
+                ...variable(TEMPERATURE_FUNCTION, [TARGET_ASPECT]), name: 'occupied_heating_setpoint', characteristic_id: characteristic,
+            });
+            const nested = (inner: unknown) => ({ name: 'value', type: 'https://schema.org/StructuredValue', sub_content_variables: [inner], is_void: false, serialization_options: [] });
+            const target = (type: unknown) => matchValueSources('d1', type as DeviceTypeModel).find((source) => source.kind === 'target');
+
+            expect(target(deviceType(service('s1', nested(setPoint(CELSIUS_CHARACTERISTIC)))))?.columnName).toBe('value.occupied_heating_setpoint');
+            expect(target(deviceType(service('s1', setPoint(CELSIUS_CHARACTERISTIC))))?.columnName).toBe('occupied_heating_setpoint');
+            expect(target(deviceType(service('s1', nested(setPoint('urn:kelvin')))))?.columnName).toBeUndefined();
+            expect(target(deviceType(service('s1', nested(setPoint(undefined)))))?.columnName).toBeUndefined();
         });
 
         it('builds one read command per source with the characteristic', () => {
@@ -232,6 +249,82 @@ describe('heating schedule device details', () => {
             expect(manualLineText({ temperature: null }, next, now)).toBe('Thermostats set by hand, back to plan at 22:00');
             expect(manualLineText({ temperature: 23 }, null, now)).toBe('Set by hand');
             expect(manualLineText({ temperature: null }, null, now)).toBe('Thermostats set by hand');
+        });
+    });
+
+    describe('manual stage', () => {
+        const at = (text: string) => Date.parse(text);
+        const plan = parseHeatingPlan('{"windows":[{"weekdays":[0,1,2,3,4,5,6],"from":"06:00","to":"22:00","temperature":20}]}', 17);
+        const report = (time: string, value: number) => ({ at: at(time), value });
+        const now = at('2026-11-10T13:00:00Z');
+        const override = { temperature: 23 };
+        const next = { at: at('2026-11-10T21:00:00Z'), temperature: 17 };
+
+        it('reads the stage from the widget data and takes next for anything missing or unknown', () => {
+            expect(parseManualStage({ manual: 'enforce' })).toEqual({ kind: 'enforce' });
+            expect(parseManualStage({ manual: '60' })).toEqual({ kind: 'minutes', minutes: 60 });
+            expect(parseManualStage({ manual: ' 240 ', warmup_mode: 'plan' })).toEqual({ kind: 'minutes', minutes: 240 });
+            expect(parseManualStage({ manual: 90 })).toEqual({ kind: 'minutes', minutes: 90 });
+            for (const data of [{}, { manual: '' }, { manual: 'next' }, { manual: '0' }, { manual: '-5' }, { manual: '1.5' }, { manual: 'soon' }, { manual: null }, null, undefined, 'x']) {
+                expect(parseManualStage(data)).toEqual({ kind: 'next' });
+            }
+        });
+
+        it('reads history rows oldest first and skips unreadable ones', () => {
+            expect(setPointReports([['2026-11-10T12:10:00Z', 23], ['2026-11-10T12:00:00Z', 21], ['x', 1], ['2026-11-10T12:20:00Z', null], null])).toEqual([
+                { at: at('2026-11-10T12:00:00Z'), value: 21 },
+                { at: at('2026-11-10T12:10:00Z'), value: 23 },
+            ]);
+            expect(setPointReports(null)).toEqual([]);
+        });
+
+        it('starts the change at the earliest trailing run of deviating reports over all thermostats', () => {
+            const first = [report('2026-11-10T11:00:00Z', 20), report('2026-11-10T12:00:00Z', 23), report('2026-11-10T12:10:00Z', 23)];
+            const second = [report('2026-11-10T11:30:00Z', 20), report('2026-11-10T11:50:00Z', 22), report('2026-11-10T12:30:00Z', 22)];
+
+            expect(manualStart(plan, [first, second])).toBe(at('2026-11-10T11:50:00Z'));
+            expect(manualStart(plan, [first])).toBe(at('2026-11-10T12:00:00Z'));
+        });
+
+        it('ignores a run that ended, compares each report with the plan of its own time and needs 0.5 degrees', () => {
+            const ended = [report('2026-11-10T12:00:00Z', 23), report('2026-11-10T12:30:00Z', 20)];
+            // 21:30 UTC is 22:30 in Berlin, where the plan is 17: the 17 matches, the 20 before it does not
+            const overSwitch = [report('2026-11-10T20:30:00Z', 17), report('2026-11-10T21:30:00Z', 17)];
+            const small = [report('2026-11-10T12:00:00Z', 20.4)];
+
+            expect(manualStart(plan, [ended])).toBeNull();
+            expect(manualStart(plan, [overSwitch])).toBeNull();
+            expect(manualStart(plan, [small])).toBeNull();
+            expect(manualStart(plan, [[report('2026-11-10T12:00:00Z', 20.5)]])).toBe(at('2026-11-10T12:00:00Z'));
+            expect(manualStart(plan, [])).toBeNull();
+        });
+
+        it('holds for the minutes from the start, but not past the next switch', () => {
+            const stage = { kind: 'minutes' as const, minutes: 60 };
+
+            expect(manualLineText(override, next, now, stage, at('2026-11-10T12:35:00Z'))).toBe('Set by hand, back to plan at 14:35');
+            expect(manualLineText(override, next, now, { kind: 'minutes', minutes: 600 }, at('2026-11-10T12:35:00Z'))).toBe('Set by hand, back to plan at 22:00');
+            expect(manualLineText(override, null, now, stage, at('2026-11-10T12:35:00Z'))).toBe('Set by hand, back to plan at 14:35');
+        });
+
+        it('says the plan is being set back once the time is up', () => {
+            const stage = { kind: 'minutes' as const, minutes: 60 };
+
+            expect(manualLineText(override, next, now, stage, at('2026-11-10T11:30:00Z'))).toBe('Set by hand, being set back to plan');
+            expect(manualLineText(override, next, now, stage, now - 60 * 60000)).toBe('Set by hand, being set back to plan');
+        });
+
+        it('falls back to the next switch as the latest without a start', () => {
+            const stage = { kind: 'minutes' as const, minutes: 60 };
+
+            expect(manualLineText(override, next, now, stage, null)).toBe('Set by hand, back to plan by 22:00 at the latest');
+            expect(manualLineText({ temperature: null }, null, now, stage, null)).toBe('Thermostats set by hand');
+        });
+
+        it('tells that the plan is sent again within a minute when enforced, and keeps the old line for next', () => {
+            expect(manualLineText(override, next, now, { kind: 'enforce' })).toBe('Set by hand, the plan sets it back within a minute');
+            expect(manualLineText({ temperature: null }, null, now, { kind: 'enforce' })).toBe('Thermostats set by hand, the plan sets it back within a minute');
+            expect(manualLineText(override, next, now, { kind: 'next' }, at('2026-11-10T12:35:00Z'))).toBe('Set by hand, back to plan at 22:00');
         });
     });
 

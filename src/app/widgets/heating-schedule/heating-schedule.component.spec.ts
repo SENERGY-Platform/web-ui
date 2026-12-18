@@ -28,9 +28,10 @@ import { WidgetModel } from 'src/app/modules/dashboard/shared/dashboard-widget.m
 import { SmartServiceInstanceModel } from 'src/app/modules/smart-services/instances/shared/instances.model';
 import { SmartServiceInstanceService } from 'src/app/modules/smart-services/instances/shared/instances.service';
 import { HeatingScheduleComponent } from './heating-schedule.component';
-import { AIR_ASPECT, BATTERY_FUNCTION, BINARY_STATE_FUNCTION, HEATING_ASPECT, READING_ASPECT, TARGET_ASPECT, TEMPERATURE_FUNCTION } from './shared/heating-schedule.details';
+import { AIR_ASPECT, BATTERY_FUNCTION, BINARY_STATE_FUNCTION, CELSIUS_CHARACTERISTIC, HEATING_ASPECT, READING_ASPECT, TARGET_ASPECT, TEMPERATURE_FUNCTION } from './shared/heating-schedule.details';
 import { HeatingScheduleService } from './shared/heating-schedule.service';
 import { WARMUP_COLUMNS, WarmupConfig, ZoneWarmup, parseWarmupRow } from './shared/heating-schedule.warmup';
+import { HeatingHistoryService } from './shared/heating-schedule.history.service';
 import { HeatingWarmupService } from './shared/heating-schedule.warmup.service';
 
 describe('HeatingScheduleComponent', () => {
@@ -43,6 +44,7 @@ describe('HeatingScheduleComponent', () => {
     let deviceTypes: jasmine.SpyObj<DeviceTypeService>;
     let commands: jasmine.SpyObj<DeviceCommandService>;
     let warmup: jasmine.SpyObj<HeatingWarmupService>;
+    let history: jasmine.SpyObj<HeatingHistoryService>;
 
     const configuredWidget = { id: 'w1', name: 'Heating', type: 'heating_schedule', properties: { heatingSchedule: { instanceId: 'inst-1' } } } as unknown as WidgetModel;
     const schedule = '{"windows":[{"weekdays":[0,1,2,3,4,5,6],"from":"00:00","to":"00:00","temperature":21}]}';
@@ -75,6 +77,9 @@ describe('HeatingScheduleComponent', () => {
         warmup = jasmine.createSpyObj<HeatingWarmupService>('HeatingWarmupService', ['config', 'newestRows']);
         warmup.config.and.returnValue(of(null));
         warmup.newestRows.and.returnValue(of([]));
+        history = jasmine.createSpyObj<HeatingHistoryService>('HeatingHistoryService', ['stage', 'setPoints']);
+        history.stage.and.returnValue(of({ kind: 'next' }));
+        history.setPoints.and.returnValue(of(null));
         await TestBed.configureTestingModule({
             imports: [HeatingScheduleComponent],
             providers: [
@@ -85,6 +90,7 @@ describe('HeatingScheduleComponent', () => {
                 { provide: DeviceTypeService, useValue: deviceTypes },
                 { provide: DeviceCommandService, useValue: commands },
                 { provide: HeatingWarmupService, useValue: warmup },
+                { provide: HeatingHistoryService, useValue: history },
                 { provide: DashboardService, useValue: { initWidgetObservable: init.asObservable() } },
             ],
         })
@@ -310,10 +316,13 @@ describe('HeatingScheduleComponent', () => {
         const constant = (temperature: number) => '{"windows":[{"weekdays":[0,1,2,3,4,5,6],"from":"00:00","to":"00:00","temperature":' + temperature + '}]}';
 
         /** Hall has room, set point and battery; the commands are answered in this order. */
-        function deviceValues(room: number, setPoint: number, battery: number): void {
+        function deviceValues(room: number, setPoint: number, battery: number, setPointColumn?: string): void {
+            const setPointVariable = setPointColumn === undefined
+                ? variable(TEMPERATURE_FUNCTION, [TARGET_ASPECT])
+                : { ...variable(TEMPERATURE_FUNCTION, [TARGET_ASPECT]), name: setPointColumn, characteristic_id: CELSIUS_CHARACTERISTIC };
             devices.getDeviceListByIds.and.returnValue(of([{ id: 'urn:a', device_type_id: 'dt' }] as unknown as DeviceInstanceModel[]));
             deviceTypes.getDeviceTypeListByIds.and.returnValue(of([type('dt',
-                variable(TEMPERATURE_FUNCTION, [AIR_ASPECT, READING_ASPECT]), variable(TEMPERATURE_FUNCTION, [TARGET_ASPECT]), variable(BATTERY_FUNCTION, ['urn:aspect:device'])) as unknown as DeviceTypeModel]));
+                variable(TEMPERATURE_FUNCTION, [AIR_ASPECT, READING_ASPECT]), setPointVariable, variable(BATTERY_FUNCTION, ['urn:aspect:device'])) as unknown as DeviceTypeModel]));
             commands.runCommands.and.returnValue(of([room, setPoint, battery].map((message) => ({ status_code: 200, message }))));
         }
 
@@ -424,6 +433,57 @@ describe('HeatingScheduleComponent', () => {
 
             expect(text('.line-manual .line-text')).toBe('Set by hand');
             expect(text('.sentence')).toBe('Target 23 °C');
+        });
+
+        it('says that the plan is sent again within a minute when the instance enforces it', () => {
+            history.stage.and.returnValue(of({ kind: 'enforce' }));
+            deviceValues(21, 23, 80);
+            load(constant(24));
+
+            expect(text('.line-manual .line-text')).toBe('Set by hand, the plan sets it back within a minute');
+            expect(history.setPoints).not.toHaveBeenCalled();
+        });
+
+        describe('with a minutes stage', () => {
+            const NOW = '2026-11-10T13:00:00Z';
+
+            beforeEach(() => {
+                jasmine.clock().install();
+                jasmine.clock().mockDate(new Date(NOW));
+                history.stage.and.returnValue(of({ kind: 'minutes', minutes: 60 }));
+            });
+            afterEach(() => jasmine.clock().uninstall());
+
+            it('asks for the history of the set point and names the end of the hold', () => {
+                deviceValues(21, 23, 80, 'setpoint');
+                history.setPoints.and.returnValue(of([[{ at: Date.parse('2026-11-10T12:35:00Z'), value: 23 }]]));
+                load(constant(24));
+
+                expect(history.setPoints).toHaveBeenCalledTimes(1);
+                const [sources, minutes] = history.setPoints.calls.mostRecent().args;
+                expect(sources.map((source) => [source.deviceId, source.columnName])).toEqual([['urn:a', 'setpoint']]);
+                expect(minutes).toBe(75);
+                expect(text('.line-manual .line-text')).toBe('Set by hand, back to plan at 14:35');
+            });
+
+            it('names the next switch as the latest when the history fails or has no start', () => {
+                deviceValues(21, 23, 80, 'setpoint');
+                history.setPoints.and.returnValue(of(null));
+                load('{"windows":[{"weekdays":[0,1,2,3,4,5,6],"from":"00:00","to":"15:00","temperature":24}]}');
+
+                expect(text('.line-manual .line-text')).toBe('Set by hand, back to plan by 15:00 at the latest');
+            });
+
+            it('asks nothing when no thermostat is set by hand or the set point has no column', () => {
+                deviceValues(21, 24, 80, 'setpoint');
+                load(constant(24));
+                expect(history.setPoints).not.toHaveBeenCalled();
+
+                deviceValues(21, 23, 80);
+                init.next('w1');
+                fixture.detectChanges();
+                expect(history.setPoints).not.toHaveBeenCalled();
+            });
         });
 
         it('shows the next switch only when nothing was set by hand', () => {

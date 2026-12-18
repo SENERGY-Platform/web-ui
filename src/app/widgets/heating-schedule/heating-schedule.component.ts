@@ -58,6 +58,7 @@ import {
     HeatingDeviceValues,
     HeatingValueSource,
     InstanceStatus,
+    ManualStage,
     ZoneState,
     batteryText,
     detailRows,
@@ -65,6 +66,7 @@ import {
     lowBatteries,
     manualLineText,
     manualOverride,
+    manualStart,
     matchValueSources,
     meanRoom,
     readCommands,
@@ -72,6 +74,7 @@ import {
     zoneHeating,
     zoneSentence,
 } from './shared/heating-schedule.details';
+import { HeatingHistoryService } from './shared/heating-schedule.history.service';
 import { HeatingScheduleService } from './shared/heating-schedule.service';
 import {
     HatchSpan,
@@ -196,6 +199,12 @@ export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestro
     /** the sources are looked up once per load; the 5 minute refresh only reads */
     private sources: HeatingValueSource[] | null = null;
     private values = new Map<string, HeatingDeviceValues>();
+    private stageSubscription = new Subscription();
+    private historySubscription = new Subscription();
+    /** how long a set point chosen at the thermostat holds; `next` for an instance without the setting */
+    private manualStage: ManualStage = { kind: 'next' };
+    /** zone index to the start of the manual change; null when the history has none. A zone without an override has no entry. */
+    private manualStarts = new Map<number, number | null>();
     private warmupConfigSubscription = new Subscription();
     private warmupSubscription = new Subscription();
     /** null for an instance without a warm-up export */
@@ -218,6 +227,7 @@ export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestro
     private deviceTypeService = inject(DeviceTypeService);
     private deviceCommandService = inject(DeviceCommandService);
     private warmupService = inject(HeatingWarmupService);
+    private historyService = inject(HeatingHistoryService);
 
     ngOnInit(): void {
         this.initSubscription = this.dashboardService.initWidgetObservable.subscribe((event: string) => {
@@ -250,6 +260,8 @@ export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestro
         this.deviceTickSubscription.unsubscribe();
         this.warmupConfigSubscription.unsubscribe();
         this.warmupSubscription.unsubscribe();
+        this.stageSubscription.unsubscribe();
+        this.historySubscription.unsubscribe();
     }
 
     toggleZone(index: number): void {
@@ -336,6 +348,7 @@ export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestro
             this.sources = null;
             this.loadDeviceValues();
             this.loadWarmupConfig(instance.id);
+            this.loadManualStage(instance.id);
             this.fitAfterRender();
         } catch (error) {
             this.rawSchedule = typeof schedule === 'string' ? schedule : JSON.stringify(schedule ?? null);
@@ -373,8 +386,59 @@ export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestro
             next: (values) => {
                 this.values = values;
                 this.updateNow();
+                this.loadManualHistory();
             },
             error: (error) => console.error('The heating device values could not be read', error),
+        });
+    }
+
+    /** Looks the manual-change stage up once per load; an instance without the setting holds until the next switch. */
+    private loadManualStage(instanceId: string): void {
+        this.stageSubscription.unsubscribe();
+        this.historySubscription.unsubscribe();
+        this.manualStage = { kind: 'next' };
+        this.manualStarts.clear();
+        this.stageSubscription = this.historyService.stage(instanceId).subscribe((stage) => {
+            this.manualStage = stage;
+            this.updateNow();
+            this.loadManualHistory();
+        });
+    }
+
+    /** Asks for the set point history of the zones that show an override, only with a minutes stage and on the refresh of the values. */
+    private loadManualHistory(): void {
+        this.historySubscription.unsubscribe();
+        const stage = this.manualStage;
+        if (stage.kind !== 'minutes' || this.sources === null) {
+            return;
+        }
+        const sources = this.sources;
+        const now = Date.now();
+        const requests: Array<{ index: number; zone: ZoneView; sources: HeatingValueSource[] }> = [];
+        for (const [index, zone] of this.zones.entries()) {
+            const ids = zone.members.map((member) => member.deviceId);
+            if (manualOverride(target(zone.plan, now), ids, this.values, now, lastSwitch(zone.plan, now)) === null) {
+                this.manualStarts.delete(index);
+                continue;
+            }
+            const zoneSources = sources.filter((source) => source.kind === 'target' && source.columnName !== undefined && ids.includes(source.deviceId));
+            if (zoneSources.length === 0) {
+                this.manualStarts.set(index, null);
+            } else {
+                requests.push({ index, zone, sources: zoneSources });
+            }
+        }
+        this.updateNow();
+        if (requests.length === 0) {
+            return;
+        }
+        // the 15 minutes cover reports that arrive late and a change that began just before the window
+        this.historySubscription = forkJoin(requests.map((request) => this.historyService.setPoints(request.sources, stage.minutes + 15))).subscribe((answers) => {
+            requests.forEach((request, i) => {
+                const reports = answers[i];
+                this.manualStarts.set(request.index, reports === null ? null : manualStart(request.zone.plan, reports));
+            });
+            this.updateNow();
         });
     }
 
@@ -431,7 +495,7 @@ export class HeatingScheduleComponent implements OnInit, AfterViewInit, OnDestro
             zone.nowPercent = (parts.minute / 1440) * 100;
             zone.todayRow = daySegmentsBars(zone.plan, parts.weekday);
             const manual = manualOverride(planned, ids, this.values, now, lastSwitch(zone.plan, now));
-            zone.manualText = manual === null ? null : manualLineText(manual, next, now);
+            zone.manualText = manual === null ? null : manualLineText(manual, next, now, this.manualStage, this.manualStarts.get(index) ?? null);
             const sentence = zoneSentence(room, planned, manual, zone.heating);
             zone.state = sentence.state;
             zone.sentence = sentence.text;

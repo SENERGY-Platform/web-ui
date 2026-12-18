@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import { ManualStage, parseManualStage } from './heating-schedule.details';
 import { berlinOffset, berlinParts, switchTimeText, temperatureColor, temperatureText, timeText } from './heating-schedule.plan';
 
 export type WarmupMode = 'show' | 'plan';
@@ -171,6 +172,12 @@ export function warmupConfig(modules: Array<{ module_type: string; module_data: 
         }
     }
     return null;
+}
+
+/** The manual-change stage of the instance's `widget` module; instances without the setting hold until the next switch. */
+export function manualStage(modules: Array<{ module_type: string; module_data: Record<string, unknown> }>): ManualStage {
+    const module = modules.find((m) => m.module_type === WIDGET_MODULE_TYPE && m.module_data?.['widget_key'] === WIDGET_KEY);
+    return parseManualStage(module?.module_data['widget_data']);
 }
 
 /** "35 min", "1 h 5 min" */

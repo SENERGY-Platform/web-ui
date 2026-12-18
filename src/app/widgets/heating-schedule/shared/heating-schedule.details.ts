@@ -21,7 +21,7 @@ import {
     contentVariableAspectIds,
 } from 'src/app/modules/metadata/device-types-overview/shared/device-type.model';
 import { SmartServiceInstanceModel } from 'src/app/modules/smart-services/instances/shared/instances.model';
-import { HeatingSwitch, switchTimeText, temperatureText } from './heating-schedule.plan';
+import { HeatingPlan, HeatingSwitch, switchTimeText, target as plannedTemperature, temperatureText } from './heating-schedule.plan';
 
 export type HeatingValueKind = 'room' | 'target' | 'battery' | 'heating';
 
@@ -32,6 +32,8 @@ export interface HeatingValueSource {
     serviceId: string;
     /** the aspects the command names; absent for the battery when the variable carries none */
     aspectIds?: string[];
+    /** the timescale column of the set point, only when it is stored in Celsius, since a history query does not convert */
+    columnName?: string;
 }
 
 /** What a thermostat reports; a missing field is unavailable. */
@@ -83,15 +85,41 @@ function findVariable(variable: DeviceTypeContentVariableModel | undefined, func
     return null;
 }
 
+/** The timescale column of a variable, built like the value paths of the device type service; null when the variable is not below `root`. */
+function columnName(root: DeviceTypeContentVariableModel, variable: DeviceTypeContentVariableModel, prefix = ''): string | null {
+    const structured = root.type === 'https://schema.org/StructuredValue'
+        || (root.type === 'https://schema.org/ItemList' && (root.sub_content_variables?.length ?? 0) > 0 && root.sub_content_variables?.[0].name !== '*');
+    if (structured) {
+        const path = prefix !== '' ? prefix + '.' + root.name : (root.name ?? '');
+        for (const sub of root.sub_content_variables ?? []) {
+            const found = columnName(sub, variable, path);
+            if (found !== null) {
+                return found;
+            }
+        }
+        return null;
+    }
+    return root === variable ? (prefix.length > 0 ? prefix + '.' : '') + (root.name ?? '') : null;
+}
+
 /** The sources of the values the device type can deliver; room and target differ only by aspects, so the aspects are matched. */
 export function matchValueSources(deviceId: string, deviceType: DeviceTypeModel): HeatingValueSource[] {
     const sources: HeatingValueSource[] = [];
     for (const wanted of KINDS) {
         for (const service of deviceType.services ?? []) {
-            const variable = (service.outputs ?? []).map((output) => findVariable(output.content_variable, wanted.functionId, wanted.aspectIds)).find((v) => v !== null);
+            const outputs = service.outputs ?? [];
+            const variables = outputs.map((output) => findVariable(output.content_variable, wanted.functionId, wanted.aspectIds));
+            const variable = variables.find((v) => v !== null);
             if (variable) {
                 const aspectIds = wanted.aspectIds ?? contentVariableAspectIds(variable).slice(0, 1);
-                sources.push({ deviceId, kind: wanted.kind, serviceId: service.id, ...(aspectIds.length === 0 ? {} : { aspectIds }) });
+                const column = wanted.kind === 'target' && variable.characteristic_id === CELSIUS_CHARACTERISTIC
+                    ? columnName(outputs[variables.indexOf(variable)].content_variable, variable)
+                    : null;
+                sources.push({
+                    deviceId, kind: wanted.kind, serviceId: service.id,
+                    ...(aspectIds.length === 0 ? {} : { aspectIds }),
+                    ...(column === null ? {} : { columnName: column }),
+                });
                 break;
             }
         }
@@ -205,9 +233,75 @@ export function manualOverride(planned: number, deviceIds: string[], values: Map
     return { temperature: deviating.size === 1 ? [...deviating][0] / 10 : null };
 }
 
-/** "Set by hand, back to plan at 22:00"; the set points are named in the details when they differ, and without a next switch there is no way back. */
-export function manualLineText(override: ManualOverride, next: HeatingSwitch | null, nowUtcMs: number): string {
-    return (override.temperature === null ? 'Thermostats set by hand' : 'Set by hand') + (next === null ? '' : ', back to plan at ' + switchTimeText(next.at, nowUtcMs));
+/** How long a set point chosen at the thermostat holds, as the instance's `manual` setting says. */
+export type ManualStage = { kind: 'next' } | { kind: 'enforce' } | { kind: 'minutes'; minutes: number };
+
+/** `next` for a missing, empty or unknown setting; a positive integer text is a number of minutes. */
+export function parseManualStage(widgetData: unknown): ManualStage {
+    const raw = (widgetData as { manual?: unknown } | null | undefined)?.manual;
+    const text = typeof raw === 'string' ? raw.trim() : typeof raw === 'number' ? String(raw) : '';
+    if (text === 'enforce') {
+        return { kind: 'enforce' };
+    }
+    const minutes = /^\d+$/.test(text) ? Number(text) : 0;
+    return minutes > 0 && Number.isSafeInteger(minutes) ? { kind: 'minutes', minutes } : { kind: 'next' };
+}
+
+/** One reported set point; `at` in UTC milliseconds. */
+export interface SetPointReport {
+    at: number;
+    value: number;
+}
+
+/** The reports of a history answer `[time, value]`, oldest first; rows without a readable time or number are left out. */
+export function setPointReports(rows: unknown[] | null | undefined): SetPointReport[] {
+    const reports: SetPointReport[] = [];
+    for (const row of rows ?? []) {
+        const at = Array.isArray(row) && typeof row[0] === 'string' ? Date.parse(row[0]) : NaN;
+        const value = Array.isArray(row) && typeof row[1] === 'number' ? row[1] : NaN;
+        if (Number.isFinite(at) && Number.isFinite(value)) {
+            reports.push({ at, value });
+        }
+    }
+    return reports.sort((a, b) => a.at - b.at);
+}
+
+/**
+ * Per thermostat the trailing run of reports at least 0.5 degrees off the plan of their own time starts at its first report;
+ * the start of the change is the earliest of these, null when no thermostat ends in such a run. Compared in tenths.
+ */
+export function manualStart(plan: HeatingPlan, reportsByDevice: SetPointReport[][]): number | null {
+    let start: number | null = null;
+    for (const reports of reportsByDevice) {
+        let runStart: number | null = null;
+        for (const report of reports) {
+            const deviates = Math.abs(Math.round(report.value * 10) - Math.round(plannedTemperature(plan, report.at) * 10)) >= OVERRIDE_TENTHS;
+            runStart = deviates ? (runStart ?? report.at) : null;
+        }
+        if (runStart !== null && (start === null || runStart < start)) {
+            start = runStart;
+        }
+    }
+    return start;
+}
+
+/**
+ * "Set by hand, back to plan at 22:00"; the set points are named in the details when they differ, and without a next switch there is no way back.
+ * A minutes stage holds from `startUtcMs` for that long, but not past the next switch; without a known start the next switch is the latest.
+ */
+export function manualLineText(override: ManualOverride, next: HeatingSwitch | null, nowUtcMs: number, stage: ManualStage = { kind: 'next' }, startUtcMs: number | null = null): string {
+    const prefix = override.temperature === null ? 'Thermostats set by hand' : 'Set by hand';
+    if (stage.kind === 'enforce') {
+        return prefix + ', the plan sets it back within a minute';
+    }
+    if (stage.kind === 'minutes') {
+        if (startUtcMs === null) {
+            return prefix + (next === null ? '' : ', back to plan by ' + switchTimeText(next.at, nowUtcMs) + ' at the latest');
+        }
+        const until = Math.min(startUtcMs + stage.minutes * 60000, next?.at ?? Infinity);
+        return prefix + (until <= nowUtcMs ? ', being set back to plan' : ', back to plan at ' + switchTimeText(until, nowUtcMs));
+    }
+    return prefix + (next === null ? '' : ', back to plan at ' + switchTimeText(next.at, nowUtcMs));
 }
 
 export type ZoneState = 'heating' | 'reached' | 'idle' | 'unknown';
