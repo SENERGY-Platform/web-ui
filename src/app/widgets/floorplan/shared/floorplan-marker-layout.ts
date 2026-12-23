@@ -139,3 +139,33 @@ export function coversPosition(marker: MarkerBox, offset: MarkerOffset): boolean
         && marker.y >= rect.top && marker.y <= rect.top + rect.height;
 }
 
+
+/** What a marker shows on the map, and with it where it can be hovered and clicked. */
+export interface MarkerHit {
+    /** the dataset, and so the placement, the marker belongs to */
+    index: number;
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    /** the position itself, which stays reachable after the pill moved off it */
+    x: number;
+    y: number;
+}
+
+export function markerHit(index: number, marker: MarkerBox, offset: MarkerOffset = { dx: 0, dy: 0 }): MarkerHit {
+    return { index, ...pillRect(marker, offset), x: marker.x, y: marker.y };
+}
+
+/**
+ * The marker under the pointer. A pill or label counts before a position, and of two pills the one drawn
+ * later, which lies on top. A position is found within half the height of its pill.
+ */
+export function markerAt(hits: MarkerHit[], x: number, y: number): number | undefined {
+    const on = hits.filter(hit => x >= hit.left && x <= hit.left + hit.width && y >= hit.top && y <= hit.top + hit.height).pop();
+    if (on !== undefined) {
+        return on.index;
+    }
+    const distance = (hit: MarkerHit) => Math.hypot(hit.x - x, hit.y - y);
+    return hits.filter(hit => distance(hit) <= hit.height / 2).sort((a, b) => distance(a) - distance(b))[0]?.index;
+}

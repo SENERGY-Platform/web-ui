@@ -48,7 +48,7 @@ const UNIT_MILLIS: { [unit: string]: number } = {
 };
 
 /** Start of the lookup for the value a device had before the window. */
-const EPOCH_START = '1970-01-01T00:00:00Z';
+export const EPOCH_START = '1970-01-01T00:00:00Z';
 
 /** A duration such as "5m" or "6h" in milliseconds; 0 for anything that is not one. */
 export function durationMillis(text: string): number {

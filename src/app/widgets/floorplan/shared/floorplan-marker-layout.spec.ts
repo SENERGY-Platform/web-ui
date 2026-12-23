@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { coversPosition, MarkerBox, MarkerOffset, stackMarkers } from './floorplan-marker-layout';
+import { coversPosition, MarkerBox, MarkerOffset, stackMarkers, markerAt, markerHit } from './floorplan-marker-layout';
 
 const HEIGHT = 20;
 const area = { top: 0, bottom: 400, left: 0, right: 600 };
@@ -129,5 +129,31 @@ describe('coversPosition', () => {
         expect(coversPosition(marker(100, 100), { dx: 0, dy: 3 * HEIGHT })).toBeFalse();
         // sideways it takes the whole width of the pill, which runs to the right of the position
         expect(coversPosition(marker(100, 100, 40), { dx: -60, dy: 0 })).toBeFalse();
+    });
+});
+
+describe('markerAt', () => {
+    const wide = markerHit(0, { x: 100, y: 100, width: 80, height: 20 });
+
+    it('finds a marker over the whole width of its pill', () => {
+        expect(markerAt([wide], 165, 100)).toBe(0);
+        expect(markerAt([wide], 175, 100)).toBeUndefined();
+        expect(markerAt([wide], 100, 115)).toBeUndefined();
+    });
+
+    it('finds a moved pill where it is drawn, and its position still', () => {
+        const moved = markerHit(3, { x: 100, y: 100, width: 80, height: 20 }, { dx: 0, dy: 50 });
+
+        expect(markerAt([moved], 160, 150)).toBe(3);
+        expect(markerAt([moved], 100, 105)).toBe(3);
+        expect(markerAt([moved], 160, 100)).toBeUndefined();
+    });
+
+    it('prefers the pill drawn on top, and a pill over a position', () => {
+        const above = markerHit(1, { x: 120, y: 100, width: 80, height: 20 });
+        const besides = markerHit(2, { x: 150, y: 100, width: 20, height: 20 }, { dx: 0, dy: 60 });
+
+        expect(markerAt([wide, above], 130, 100)).toBe(1);
+        expect(markerAt([besides, wide], 150, 100)).toBe(0);
     });
 });

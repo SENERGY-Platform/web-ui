@@ -24,7 +24,7 @@ import { DeviceGroupCriteriaModel } from 'src/app/modules/devices/device-groups/
 import { fpCriteriaConnectionStatus, isControllingFunction, TooltipCriteria } from './shared/floorplan.model';
 import { connectionLabel, markerText, tooltipValueLabel } from './shared/floorplan-markers';
 import { drawMarker, drawMarkerLeader, MarkerDraw, measureMarker } from './shared/floorplan-marker-draw';
-import { coversPosition, MarkerBox, stackMarkers } from './shared/floorplan-marker-layout';
+import { coversPosition, markerAt, MarkerBox, MarkerHit, markerHit, stackMarkers } from './shared/floorplan-marker-layout';
 import { drawZone, hasZone, ZoneDraw, zoneLabelBox, zonePoints } from './shared/floorplan-zone';
 
 export interface FloorplanChartState {
@@ -37,6 +37,8 @@ export interface FloorplanChartState {
   showValue: boolean[];
   showValueWhenZoomed: boolean[];
   icons: string[];
+  /** where the markers were last drawn, in canvas pixels */
+  markerHits: MarkerHit[];
   tooltipCriteria: TooltipCriteria[];
   tooltipDisplay: string;
   tooltipAllowed: boolean;
@@ -54,6 +56,8 @@ export interface FloorplanChartHost {
   /** whether the map shows a moment of the replay, where no further value of the present may be mixed in */
   replaying(): boolean;
   performRowAction(datasetIndex: number): void;
+  /** the pointer moved over the map, on a marker or beside all of them */
+  pointerMoved(onMarker: boolean): void;
   unitOf(functionId: string): string | undefined;
   describeCriteria(criteria: DeviceGroupCriteriaModel | null): string;
   compareCriteriaWithoutInteraction(a: DeviceGroupCriteriaModel, b: DeviceGroupCriteriaModel): boolean;
@@ -111,10 +115,8 @@ export function buildFloorplanChartOptions(host: FloorplanChartHost): ChartConfi
         },
         external: (context) => {
           if (context.tooltip.dataPoints === undefined || context.tooltip.dataPoints.length === 0) {
-            // chart.js clears the tooltip as soon as the pointer sits on the tooltip instead of the
-            // dot. Taking that over would empty the tooltip, hand the pointer back to the canvas and
-            // show it again - the loop that makes the widget flicker. The last tooltip stays instead,
-            // until the pointer leaves the widget or it is closed.
+            // the content stays until the close timer has run (pointerMoved), so the pointer can still
+            // travel onto the tooltip
             return;
           }
           context.tooltip.title = context.tooltip.dataPoints.map(x => host.widget().properties.floorplan?.placements[x.datasetIndex].alias || '');
@@ -154,14 +156,15 @@ export function buildFloorplanChartOptions(host: FloorplanChartHost): ChartConfi
       point: {
         radius: host.dotSize,
         hoverRadius: host.dotSize,
-        // the radius stays, it is the hit area of the marker; what is drawn comes from the
-        // floorplanMarkers plugin, and the datasets keep the point itself transparent
+        // what is drawn, and where it can be hovered, comes from the floorplanMarkers plugin; the
+        // datasets keep the point itself transparent
       },
     },
     events: ['click', 'mousemove'],
     onHover: (_, elements, chart) => {
+      host.pointerMoved((elements || []).length > 0);
       const style = (chart.canvas?.parentNode as any)?.style;
-      if (style === null) {
+      if (style === null || style === undefined) {
         return;
       }
       let ok = elements !== undefined && elements.length === 1;
@@ -232,6 +235,8 @@ function markerPlugin(host: FloorplanChartHost): Plugin<keyof ChartTypeRegistry,
       const size = host.dotSize;
       const markers: MarkerDraw[] = [];
       const zones: ZoneDraw[] = [];
+      const markerIndices: number[] = [];
+      const zoneIndices: number[] = [];
       chart.data.datasets.forEach((dataset, index) => {
         if (!chart.isDatasetVisible(index)) {
           return;
@@ -250,17 +255,21 @@ function markerPlugin(host: FloorplanChartHost): Plugin<keyof ChartTypeRegistry,
           const points = zonePoints(placement, host.img, host.drawShift)
             .map(point => ({ x: point.x + chart.chartArea.left, y: point.y + chart.chartArea.top }));
           zones.push({ points, background, text, size, family });
+          zoneIndices.push(index);
           return;
         }
         markers.push({ x: element.x, y: element.y, size, background, icon, text, family });
+        markerIndices.push(index);
       });
       // the areas go under the markers, and the pills of the other placements keep clear of their labels
       const occupied: MarkerBox[] = [];
-      zones.forEach(zone => {
+      const hits: MarkerHit[] = [];
+      zones.forEach((zone, index) => {
         drawZone(chart.ctx, zone);
         const box = zoneLabelBox(chart.ctx, zone);
         if (box !== undefined) {
           occupied.push(box);
+          hits.push(markerHit(zoneIndices[index], box));
         }
       });
       const boxes = markers.map(marker => ({ x: marker.x, y: marker.y, width: measureMarker(chart.ctx, marker).width, height: size }));
@@ -273,6 +282,14 @@ function markerPlugin(host: FloorplanChartHost): Plugin<keyof ChartTypeRegistry,
         }
       });
       markers.forEach((marker, index) => drawMarker(chart.ctx, marker, offsets[index]));
+      hits.push(...boxes.map((box, index) => markerHit(markerIndices[index], box, offsets[index])));
+      host.chartjs.markerHits = hits;
+      // chart.js finds the hovered point by asking each for its circle, which is neither as wide as the
+      // pill nor where a moved pill is; an area without a label keeps the circle
+      hits.forEach(hit => {
+        const element = chart.getDatasetMeta(hit.index).data[0] as unknown as { inRange: (x: number, y: number) => boolean };
+        element.inRange = (x, y) => markerAt(hits, x, y) === hit.index;
+      });
     },
   };
 }

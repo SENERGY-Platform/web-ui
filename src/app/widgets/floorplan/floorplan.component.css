@@ -175,6 +175,11 @@ mat-card-content {
     text-decoration: none;
 }
 
+.history-button {
+    margin-left: 0.25rem;
+    vertical-align: middle;
+}
+
 /* round like the marker it stands for */
 .tooltip-colorbox {
     margin-right: 0.25rem;

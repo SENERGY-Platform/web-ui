@@ -36,6 +36,8 @@ import {
   FloorplanWidgetCapabilityModel,
   fpCriteriaConnectionStatus,
   image,
+  isControllingFunction,
+  isNumericCharacteristic,
   isOneClickControl,
   isPlaced,
   migrateColoring,
@@ -57,10 +59,12 @@ import { DeviceInstancesService } from 'src/app/modules/devices/device-instances
 import { ConnectionHistoryDialogComponent } from '../shared/connection-history-dialog/connection-history-dialog.component';
 import { FloorplanControlDialogComponent, FloorplanControlDialogData } from './floorplan-control-dialog/floorplan-control-dialog.component';
 import { CapabilityCommandModel, CapabilityControlComponent } from './shared/capability-control/capability-control.component';
+import { FloorplanValueHistoryDialogComponent, FloorplanValueHistoryDialogData } from './floorplan-value-history-dialog/floorplan-value-history-dialog.component';
 import { placementMarker, placementPosition } from './shared/floorplan-markers';
 import { historyFrames, historyRequest, HistoryFrame, frameTimes } from './shared/floorplan-history';
 import { FloorplanTimelineComponent } from './floorplan-timeline/floorplan-timeline.component';
 import { ExportDataService } from '../shared/export-data.service';
+import { MarkerHit } from './shared/floorplan-marker-layout';
 import { hasZone, zoneCenter, zonePoints } from './shared/floorplan-zone';
 import { FloorplanControlResolver } from './floorplan-control-resolver';
 import { buildFloorplanChartOptions, buildFloorplanChartPlugins, FloorplanChartState } from './floorplan-chart-options';
@@ -68,7 +72,7 @@ import { MatCard, MatCardContent } from '@angular/material/card';
 import { WidgetHeaderComponent } from '../components/widget-header/widget-header.component';
 import { WidgetSpinnerComponent } from '../components/widget-spinner/widget-spinner.component';
 import { BaseChartDirective } from 'ng2-charts';
-import { NgClass, NgStyle } from '@angular/common';
+import { NgClass, NgStyle, NgTemplateOutlet } from '@angular/common';
 import { MatIconButton } from '@angular/material/button';
 import { MatIcon } from '@angular/material/icon';
 import { MatTooltip } from '@angular/material/tooltip';
@@ -79,7 +83,7 @@ import { WidgetFooterComponent } from '../components/widget-footer/widget-footer
     templateUrl: './floorplan.component.html',
     styleUrl: './floorplan.component.css',
     changeDetection: ChangeDetectionStrategy.OnPush,
-    imports: [MatCard, WidgetHeaderComponent, MatCardContent, WidgetSpinnerComponent, BaseChartDirective, NgClass, NgStyle, MatIconButton, MatIcon, MatTooltip, CapabilityControlComponent, WidgetFooterComponent, FloorplanTimelineComponent]
+    imports: [MatCard, WidgetHeaderComponent, MatCardContent, WidgetSpinnerComponent, BaseChartDirective, NgClass, NgStyle, NgTemplateOutlet, MatIconButton, MatIcon, MatTooltip, CapabilityControlComponent, WidgetFooterComponent, FloorplanTimelineComponent]
 })
 export class FloorplanComponent implements OnInit, AfterViewInit {
   private dialog = inject(MatDialog);
@@ -156,6 +160,7 @@ export class FloorplanComponent implements OnInit, AfterViewInit {
       showValueWhenZoomed: [] as boolean[],
       showValue: [] as boolean[],
       icons: [] as string[],
+      markerHits: [] as MarkerHit[],
     } as FloorplanChartState;
     Object.defineProperties(state, {
       data: { get: () => this.chartData(), set: (v: FloorplanChartState['data']) => this.chartData.set(v), enumerable: true },
@@ -468,7 +473,10 @@ export class FloorplanComponent implements OnInit, AfterViewInit {
   private readonly chartjsTooltipElement = viewChild<ElementRef>('chartjsTooltip');
   get chartjsTooltipStyle(): any {
     const tooltipElement = this.chartjsTooltipElement();
-    let top = (this.chartjs.tooltipContext?.chart.canvas?.offsetTop || 0) + (this.chartjs.tooltipContext?.tooltip.caretY || 0);
+    // beside the marker rather than over it, so its value stays readable and clickable
+    const marker = this.chartjs.markerHits.find(h => h.index === this.chartjs.tooltipDatasets[0]?.datasetIndex);
+    const caretX = this.chartjs.tooltipContext?.tooltip.caretX || 0;
+    let top = (this.chartjs.tooltipContext?.chart.canvas?.offsetTop || 0) + (marker?.top ?? this.chartjs.tooltipContext?.tooltip.caretY ?? 0);
     if (tooltipElement !== undefined) {
       const oversize = top + tooltipElement.nativeElement.offsetHeight - (this.chartjs.tooltipContext?.chart.canvas?.offsetHeight || 0) + 12; // 12px as extra margin
       if (oversize > 0) {
@@ -480,11 +488,11 @@ export class FloorplanComponent implements OnInit, AfterViewInit {
       'top.px': top,
       'display': this.chartjs.tooltipDisplay,
     };
-    const offsetPx = 10;
+    const gap = 4;
     if (this.chartjs.tooltipDatasets.find(x => x.drawToLeft) !== undefined) {
-      o['right.px'] = (this.chartjs.tooltipContext?.chart.width || 0) - ((this.chartjs.tooltipContext?.chart.canvas?.offsetLeft || 0) + (this.chartjs.tooltipContext?.tooltip.caretX || 0)) + offsetPx;
+      o['right.px'] = (this.chartjs.tooltipContext?.chart.width || 0) - ((this.chartjs.tooltipContext?.chart.canvas?.offsetLeft || 0) + (marker?.left ?? caretX)) + gap;
     } else {
-      o['left.px'] = (this.chartjs.tooltipContext?.chart.canvas?.offsetLeft || 0) + (this.chartjs.tooltipContext?.tooltip.caretX || 0) + offsetPx;
+      o['left.px'] = (this.chartjs.tooltipContext?.chart.canvas?.offsetLeft || 0) + (marker === undefined ? caretX : marker.left + marker.width) + gap;
     }
     return o;
   }
@@ -659,7 +667,7 @@ export class FloorplanComponent implements OnInit, AfterViewInit {
 
   /** Whether clicking the dot or the table row of the placement does anything */
   hasAction(datasetIndex: number): boolean {
-    return (this.controls()[datasetIndex] || []).length > 0;
+    return (this.controls()[datasetIndex] || []).length > 0 || this.hasHistory(datasetIndex, this.placementCriteria(datasetIndex));
   }
 
   /**
@@ -691,6 +699,12 @@ export class FloorplanComponent implements OnInit, AfterViewInit {
 
   performRowAction(datasetIndex: number) {
     const controls = this.controls()[datasetIndex] || [];
+    const criteria = this.placementCriteria(datasetIndex);
+    // the history of the value shows the connection as well, so it goes before the connection alone
+    if (controls.every(c => c.criteria.function_id === fpCriteriaConnectionStatus) && this.hasHistory(datasetIndex, criteria)) {
+      this.openValueHistory(datasetIndex, criteria);
+      return;
+    }
     if (controls.length === 0) {
       return;
     }
@@ -701,10 +715,55 @@ export class FloorplanComponent implements OnInit, AfterViewInit {
     this.performOrAsk(datasetIndex, controls[0]);
   }
 
-  /** Operates the control the displayed value of a criteria stands for, if it has one */
-  performLinkedControl(datasetIndex: number, criteria: DeviceGroupCriteriaModel | undefined) {
+  private placementCriteria(datasetIndex: number): DeviceGroupCriteriaModel | undefined {
+    return this.widget().properties.floorplan?.placements[datasetIndex]?.criteria;
+  }
+
+  /** Whether the values of a criteria are recorded: a measurement of a device group, not its connection status */
+  hasHistory(datasetIndex: number, criteria: DeviceGroupCriteriaModel | undefined): boolean {
+    return !!this.widget().properties.floorplan?.placements[datasetIndex]?.deviceGroupId && !!criteria?.function_id
+      && criteria.function_id !== fpCriteriaConnectionStatus && !isControllingFunction(criteria.function_id);
+  }
+
+  /** What a click on a displayed value does, '' when it does nothing */
+  valueHint(datasetIndex: number, criteria: DeviceGroupCriteriaModel | undefined): string {
+    return this.linkedControl(datasetIndex, criteria)?.label || (this.hasHistory(datasetIndex, criteria) ? 'Show the history' : '');
+  }
+
+  /** Whether the history needs a button of its own, because a click on the value operates a control */
+  needsHistoryButton(datasetIndex: number, criteria: DeviceGroupCriteriaModel | undefined): boolean {
+    return this.linkedControl(datasetIndex, criteria) !== undefined && this.hasHistory(datasetIndex, criteria);
+  }
+
+  openValueHistory(datasetIndex: number, criteria: DeviceGroupCriteriaModel | undefined) {
+    const placement = this.widget().properties.floorplan?.placements[datasetIndex];
+    if (placement === undefined || criteria === undefined || !this.hasHistory(datasetIndex, criteria)) {
+      return;
+    }
+    this.closeChartjsTooltip();
+    const characteristic = this.functionIdToCharacteristic.get(criteria.function_id);
+    const dialogConfig = new MatDialogConfig();
+    Object.assign(dialogConfig, dialogSize('xl'));
+    dialogConfig.data = {
+      alias: placement.alias,
+      description: this.describeCriteria(criteria),
+      unit: this.unitOf(criteria.function_id) || '',
+      target: {
+        deviceGroupId: placement.deviceGroupId,
+        criteria,
+        characteristicId: characteristic?.id,
+        numeric: isNumericCharacteristic(characteristic),
+      },
+      deviceIds: this.deviceGroups.find(dg => dg.id === placement.deviceGroupId)?.device_ids || [],
+    } as FloorplanValueHistoryDialogData;
+    this.dialog.open(FloorplanValueHistoryDialogComponent, dialogConfig);
+  }
+
+  /** Operates the control the displayed value of a criteria stands for, or shows the history of a value without one */
+  clickValue(datasetIndex: number, criteria: DeviceGroupCriteriaModel | undefined) {
     const control = this.linkedControl(datasetIndex, criteria);
     if (control === undefined) {
+      this.openValueHistory(datasetIndex, criteria);
       return;
     }
     this.performOrAsk(datasetIndex, control);
@@ -794,13 +853,29 @@ export class FloorplanComponent implements OnInit, AfterViewInit {
     this.chartjs.tooltipDisplay = 'none';
   }
 
+  /** Called for every move over the map: only a marker keeps the tooltip open, the map around it does not. */
+  pointerMoved(onMarker: boolean) {
+    if (!onMarker) {
+      this.scheduleTooltipClose();
+      return;
+    }
+    this.cancelTooltipClose();
+    // chart.js reports a marker only when it becomes the hovered one, which it still is after the
+    // pointer went from it onto the tooltip and back
+    if (this.chartjs.tooltipContext !== undefined) {
+      this.chartjs.tooltipDisplay = 'initial';
+    }
+  }
+
   /**
-   * Closes the tooltip once the pointer has left both the chart and the tooltip itself. The short delay
-   * is what lets the pointer travel from a marker onto the tooltip: closing on the chart's mouseleave
-   * alone would take the tooltip away mid-move, and its values and controls could never be reached.
+   * Closes the tooltip once the pointer has left both the marker and the tooltip itself. The short delay
+   * lets the pointer travel from the marker onto the tooltip. A close already pending stays as it is, or
+   * a pointer that keeps moving would put it off for as long as it moves.
    */
   scheduleTooltipClose() {
-    this.cancelTooltipClose();
+    if (this.tooltipCloseTimer !== 0) {
+      return;
+    }
     this.tooltipCloseTimer = window.setTimeout(() => {
       this.chartjs.tooltipDisplay = 'none';
       this.tooltipCloseTimer = 0;

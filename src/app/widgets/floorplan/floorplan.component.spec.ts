@@ -30,6 +30,8 @@ import { DeviceInstancesService } from '../../modules/devices/device-instances/s
 import { DeviceClassesService } from '../../modules/metadata/device-classes/shared/device-classes.service';
 import { ConceptsService } from '../../modules/metadata/concepts/shared/concepts.service';
 import { ExportDataService } from '../shared/export-data.service';
+import { ConnectionHistoryDialogComponent } from '../shared/connection-history-dialog/connection-history-dialog.component';
+import { FloorplanValueHistoryDialogComponent } from './floorplan-value-history-dialog/floorplan-value-history-dialog.component';
 import { FloorplanComponent } from './floorplan.component';
 import { provideAppCharts } from '../../core/charts/provide-app-charts';
 import {
@@ -260,6 +262,28 @@ describe('FloorplanComponent', () => {
             expect(component.chartjs.tooltipDisplay).toBe('initial');
         }));
 
+        const move = (onMarker: boolean) => (component.chartjs.options as any).onHover({}, onMarker ? [{ datasetIndex: 0 }] : [], { canvas: null });
+
+        it('closes while the pointer keeps moving over the map beside the marker', fakeAsync(() => {
+            component.chartjs.tooltipDisplay = 'initial';
+            for (let i = 0; i < 10; i++) {
+                move(false);
+                tick(50);
+            }
+
+            expect(component.chartjs.tooltipDisplay).toBe('none');
+        }));
+
+        it('stays while the pointer moves on the marker', fakeAsync(() => {
+            component.chartjs.tooltipDisplay = 'initial';
+            move(false);
+            tick(50);
+            move(true);
+
+            tick(500);
+            expect(component.chartjs.tooltipDisplay).toBe('initial');
+        }));
+
         it('drops a pending close when it is closed by hand', fakeAsync(() => {
             component.chartjs.tooltipDisplay = 'initial';
             component.scheduleTooltipClose();
@@ -313,8 +337,8 @@ describe('FloorplanComponent', () => {
             expect(component.hasAction(0)).toBeTrue();
         });
 
-        it('are not offered without a matching controlling criteria', () => {
-            drawPlacements([placement({ alias: 'unplaced', position: { x: null, y: null } })], true);
+        it('are not offered without a device group, which has neither controls nor a history', () => {
+            drawPlacements([placement({ alias: 'unplaced', position: { x: null, y: null }, deviceGroupId: null })], true);
 
             expect(component.hasAction(0)).toBeFalse();
         });
@@ -327,8 +351,28 @@ describe('FloorplanComponent', () => {
             expect(dialogSpy.open).toHaveBeenCalled();
         });
 
+        it('show the history of the value rather than the connection alone', () => {
+            drawPlacements([placement({ alias: 'Kitchen', tooltipCriteria: [connectionStatus.criteria] })]);
+
+            component.performRowAction(0);
+
+            const [dialog, config] = dialogSpy.open.calls.mostRecent().args as any[];
+            expect(dialog).toBe(FloorplanValueHistoryDialogComponent);
+            expect(config.data.alias).toBe('Kitchen');
+            expect(config.data.target.deviceGroupId).toBe('deviceGroupId');
+            expect(config.data.target.criteria.function_id).toBe('function');
+        });
+
+        it('show the connection of a placement that displays nothing else', () => {
+            drawPlacements([connectionStatus], true);
+
+            component.performRowAction(0);
+
+            expect(dialogSpy.open.calls.mostRecent().args[0]).toBe(ConnectionHistoryDialogComponent as any);
+        });
+
         it('do nothing for a placement without an action', () => {
-            drawPlacements([placement({ alias: 'unplaced', position: { x: null, y: null } })], true);
+            drawPlacements([placement({ alias: 'unplaced', position: { x: null, y: null }, deviceGroupId: null })], true);
 
             component.performRowAction(0);
 
@@ -645,7 +689,7 @@ describe('FloorplanComponent', () => {
                 criteria: { ...criteria(getOnOff), value: { status_code: 200, message: [true] } },
             })], true);
 
-            component.performLinkedControl(0, criteria(getOnOff));
+            component.clickValue(0, criteria(getOnOff));
             tick(750);
 
             expect(commandSpy.runCommands.calls.first().args[0][0].function_id).toBe(setOff);
@@ -656,19 +700,26 @@ describe('FloorplanComponent', () => {
                 criteria: { ...criteria(getTargetTemperature), value: { status_code: 200, message: [100] } },
             })], true);
 
-            component.performLinkedControl(0, criteria(getTargetTemperature));
+            component.clickValue(0, criteria(getTargetTemperature));
 
             expect(dialogSpy.open).toHaveBeenCalled();
             expect(commandSpy.runCommands).not.toHaveBeenCalled();
         });
 
-        it('does nothing when a measurement without a control is clicked', () => {
+        it('shows the history when a measurement without a control is clicked', () => {
             drawPlacements([placement({})], true);
 
-            component.performLinkedControl(0, criteria('function'));
+            component.clickValue(0, criteria('function'));
 
-            expect(dialogSpy.open).not.toHaveBeenCalled();
+            expect(dialogSpy.open.calls.mostRecent().args[0]).toBe(FloorplanValueHistoryDialogComponent as any);
             expect(commandSpy.runCommands).not.toHaveBeenCalled();
+            expect(component.needsHistoryButton(0, criteria('function'))).toBeFalse();
+        });
+
+        it('offers the history next to a value whose click operates a control', () => {
+            drawPlacements([placement({ criteria: { ...criteria(getOnOff), value: { status_code: 200, message: [true] } } })], true);
+
+            expect(component.needsHistoryButton(0, criteria(getOnOff))).toBeTrue();
         });
 
         it('keeps offering the related controlling function for placements configured without controls', () => {

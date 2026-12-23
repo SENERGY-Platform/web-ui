@@ -3,23 +3,31 @@
 ## Applies when
 
 Changing how a floorplan placement looks on the canvas: the pill with alias and value, its leader line, a coloured
-area, or the text a marker shows. The markers live in `src/app/widgets/floorplan/`.
+area, or the text a marker shows, or where a marker can be hovered and clicked. The markers live in
+`src/app/widgets/floorplan/`.
 
 **Not this if**: the question is the floorplan's data (criteria, controls, commands) or the edit dialog's own preview
-canvas in `shared/floorplan.model.ts`. The floorplan is a chart.js scatter chart; for the look of charts elsewhere
+canvas in `shared/floorplan.model.ts`. For what a click on a value does see
+`a-floorplan-value-opens-its-control-or-its-history.md`. The floorplan is a chart.js scatter chart; for the look of charts elsewhere
 see `charts-draw-with-chart-js-in-two-looks.md`.
 
-## The point is only a hit area
+## The point is transparent
 
 Each placed placement is a dataset with one point, but that point is transparent
-(`floorplan.component.ts`, `transparentPoint`). Its radius (`dotSize`) is the hover and click area that opens the
-tooltip and runs the row action. What is visible comes from the `floorplanMarkers` plugin in
+(`floorplan.component.ts`, `transparentPoint`). What is visible comes from the `floorplanMarkers` plugin in
 `floorplan-chart-options.ts`, which draws in `afterDatasetsDraw` on the chart's own context.
 
 The marker is not a `pointStyle` bitmap because chart.js draws a canvas `pointStyle` at the canvas's own width and
 height in CSS pixels (chart.js 4.5.1, `drawImage(style, -w/2, -h/2, w, h)` in `helpers.dataset.js`). The device pixel
 ratio is lost and icon and text turn soft on HiDPI displays. Drawn directly, they stay sharp, and the marker can carry
 a ring and a shadow.
+
+## Where a marker can be hovered
+
+The whole pill or area label, also where `stackMarkers` moved it, and the position it was moved off. The plugin records
+the drawn boxes on every draw (`markerHits`) and replaces `inRange` of each point element with a lookup in them
+(`markerAt` in `shared/floorplan-marker-layout.ts`), so chart.js itself reports the marker for hover and click. Where
+two overlap, the one drawn on top counts.
 
 ## What a marker is
 
@@ -92,16 +100,17 @@ placed even without a position.
 
 ## Tooltip
 
-The tooltip is an HTML element, not drawn on the canvas. It closes 200 ms after the pointer has left both the canvas
-and the tooltip (`scheduleTooltipClose` in `floorplan.component.ts`, cancelled on `mouseenter`). The delay lets the
-pointer travel from a marker onto the tooltip so its values and controls can be reached. While chart.js reports no
-data points, the last tooltip is kept (`external` in `floorplan-chart-options.ts`), because clearing it would hand the
-pointer back to the canvas and make it flicker.
+The tooltip is an HTML element, not drawn on the canvas, and stands beside the pill. It closes 200 ms after the pointer
+is on neither a marker nor the tooltip: `pointerMoved` is called for every move over the map, and moving on over the
+map beside the marker does not extend the delay. The delay lets the pointer travel from a marker onto the tooltip so
+its values and controls can be reached. While chart.js reports no data points, the last tooltip is kept (`external` in
+`floorplan-chart-options.ts`), because clearing it would hand the pointer back to the canvas and make it flicker.
 
 ## What guards this
 
 Specs next to the code, in `src/app/widgets/floorplan/`: `shared/floorplan-marker-draw.spec.ts` (colour and pill
-geometry), `shared/floorplan-marker-layout.spec.ts` (`stackMarkers`, `coversPosition`), `shared/floorplan-zone.spec.ts`
+geometry), `shared/floorplan-marker-layout.spec.ts` (`stackMarkers`, `coversPosition`,
+`markerAt`), `shared/floorplan-zone.spec.ts`
 (corners, centre, label box), `shared/floorplan-markers.spec.ts` (value text, `On`/`Off`, `Online`/`Offline`) and
 `floorplan.component.spec.ts` (transparent point, tooltip close timing, an area drawn at the image's pixels); `floorplan.component.zoneless.spec.ts` runs
 the tooltip without zone.js.

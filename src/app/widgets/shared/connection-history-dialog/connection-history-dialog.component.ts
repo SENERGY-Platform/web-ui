@@ -20,12 +20,12 @@ import { DialogHeaderComponent } from '../../../core/components/dialog-header/di
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
 import { DeviceInstancesService } from 'src/app/modules/devices/device-instances/shared/device-instances.service';
 import { concatMap, map } from 'rxjs';
-import { detectAndMergeFlapping } from 'src/app/modules/devices/device-instances/shared/flapping.function';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../core/directives/close-mtx-select-on-scroll.directive';
 import { WidgetSpinnerComponent } from '../../components/widget-spinner/widget-spinner.component';
 import { TimelineComponent } from '../../charts/shared/chart-types/timeline/timeline.component';
 import { MatButton } from '@angular/material/button';
+import { connectionAxis, connectionRows } from './connection-timeline';
 
 @Component({
     selector: 'senergy-connection-history-dialog',
@@ -41,16 +41,6 @@ export class ConnectionHistoryDialogComponent implements AfterViewInit {
 
     ready = false;
     connectionHistory: any[][][] = [];
-    baseAxis = {
-            exportName: ' ',
-            valueAlias: 'Period',
-            conversions: [
-                { from: true, to: true, alias: 'Online', color: '#097969' },
-                { from: false, to: false, alias: 'Offline', color: '#C41E3A' },
-                { from: 'flapping', to: 'flapping', alias: 'Flapping', color: '#FFA500' },
-            ],
-
-        };
     timelineAxes: ChartsExportVAxesModel[] = [];
     id = '';
     width = 0;
@@ -82,24 +72,9 @@ export class ConnectionHistoryDialogComponent implements AfterViewInit {
             const deviceIds: string[] = [];    
             Array.from(m.values()).forEach((histories, i) => {
                 histories.forEach((history, j) => {
-                    this.connectionHistory.push([[]]);
-                    this.timelineAxes.push(JSON.parse(JSON.stringify(this.baseAxis as ChartsExportVAxesModel)));
-                    if (i+j > 0) {
-                        this.timelineAxes[i+j].valueAlias += ' ' + (i+j);
-                    }
+                    this.connectionHistory.push([connectionRows(history, new Date())]);
+                    this.timelineAxes.push(connectionAxis(i + j > 0 ? 'Period ' + (i + j) : 'Period'));
                     deviceIds.push(history.id);
-                    if (history?.prev_state) {
-                        this.connectionHistory[i+j][0].push([history.prev_state.time, history.prev_state.connected]);
-                    }
-                    if (history?.states) {
-                        this.connectionHistory[i+j][0].push(...(history.states.map(s => [s.time, s.connected])));
-                    }
-                    if (this.connectionHistory[i+j][0].length > 0) {
-                        // continue last state to current
-                        this.connectionHistory[i+j][0].push([new Date().toISOString(), this.connectionHistory[i+j][0][this.connectionHistory[i+j][0].length - 1][1]]);
-                    }
-                    this.connectionHistory[i+j][0] = detectAndMergeFlapping(this.connectionHistory[i+j][0], 3, 300);
-                    this.connectionHistory[i+j][0].reverse();
                 });
             });
             return deviceIds;
