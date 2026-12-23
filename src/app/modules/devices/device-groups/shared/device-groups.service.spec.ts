@@ -132,3 +132,23 @@ describe('DeviceGroupsService function names', () => {
         });
     });
 });
+
+describe('DeviceGroupsService aspects', () => {
+    it('asks for all aspects with a limit, because the repository stops after 100 without one', () => {
+        TestBed.configureTestingModule({
+            imports: [MatDialogModule, MatSnackBarModule],
+            providers: [
+                DeviceGroupsService,
+                { provide: LadonService, useClass: MockLadonService },
+                provideHttpClient(withInterceptorsFromDi()),
+                provideHttpClientTesting(),
+            ],
+        });
+
+        TestBed.inject(DeviceGroupsService).getAspectListByIds().subscribe();
+
+        const request = TestBed.inject(HttpTestingController).expectOne(r => r.url === environment.deviceRepoUrl + '/v2/aspect-nodes');
+        expect(request.request.params.get('limit')).toBe('9999');
+        expect(request.request.params.has('ids')).toBeFalse();
+    });
+});

@@ -189,11 +189,9 @@ export class DeviceGroupsService {
             );
     }
 
+    /** Without ids all aspects, which needs a limit: the repository stops after 100 otherwise */
     getAspectListByIds(ids?: string[]): Observable<DeviceTypeAspectNodeModel[]> {
-        let params = new HttpParams();
-        if (ids !== undefined) {
-            params = params.set('ids', ids.join(','));
-        }
+        const params = ids === undefined ? new HttpParams().set('limit', 9999) : new HttpParams().set('ids', ids.join(','));
         return this.http
             .get<DeviceTypeAspectNodeModel[]>( environment.deviceRepoUrl + '/v2/aspect-nodes', {params})
             .pipe(
