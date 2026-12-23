@@ -741,6 +741,21 @@ describe('FloorplanComponent', () => {
             expect(commandSpy.runCommands).not.toHaveBeenCalled();
         });
 
+        it('hands the dialog what is only measured apart from the controls', () => {
+            component.functionIdToUnit.set('function', '°C');
+            const measured = { ...criteria('function'), value: { status_code: 200, message: 18.7 } };
+            drawPlacements([placement({
+                criteria: measured,
+                tooltipCriteria: [{ ...criteria(getTargetTemperature), value: { status_code: 200, message: 19 } }],
+            })], true);
+
+            component.openControlDialog(0);
+
+            const data = (dialogSpy.open.calls.mostRecent().args[1] as any).data;
+            expect(data.values()).toEqual([{ label: 'function', value: '18.7 °C', criteria: measured }]);
+            expect(data.controls.map((c: any) => c.criteria.function_id)).toEqual([setTargetTemperature]);
+        });
+
         it('opens the dialog when more than one control is configured', () => {
             drawPlacements([placement({ tooltipCriteria: [criteria(setOn), criteria(setTargetTemperature)] })], true);
 

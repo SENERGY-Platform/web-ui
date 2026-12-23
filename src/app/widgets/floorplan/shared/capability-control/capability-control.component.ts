@@ -14,15 +14,19 @@
  * limitations under the License.
  */
 
-import { Component, EventEmitter, Input, OnInit, Output, ChangeDetectionStrategy } from '@angular/core';
+import { Component, EventEmitter, Input, OnDestroy, OnInit, Output, ChangeDetectionStrategy } from '@angular/core';
 import { DeviceGroupCriteriaModel } from 'src/app/modules/devices/device-groups/shared/device-groups.model';
-import { FloorplanControlInput, FloorplanControlModel, isOneClickControl, sendsOnChange } from '../floorplan.model';
+import { FloorplanControlInput, FloorplanControlModel, isOneClickControl, sendsOnChange, stepped, stepperStep } from '../floorplan.model';
+import { valueText } from '../floorplan-markers';
 import { MatIconButton } from '@angular/material/button';
 import { NgClass } from '@angular/common';
 import { MatTooltip } from '@angular/material/tooltip';
 import { MatIcon } from '@angular/material/icon';
 import { MatSlideToggle } from '@angular/material/slide-toggle';
 import { CharacteristicInputComponent } from '../characteristic-input/characteristic-input.component';
+
+/** How long a stepper waits for the next tap before it sends the value */
+export const stepperDelay = 800;
 
 export interface CapabilityCommandModel {
   criteria: DeviceGroupCriteriaModel;
@@ -40,7 +44,7 @@ export interface CapabilityCommandModel {
     changeDetection: ChangeDetectionStrategy.Eager,
     imports: [MatIconButton, NgClass, MatTooltip, MatIcon, MatSlideToggle, CharacteristicInputComponent]
 })
-export class CapabilityControlComponent implements OnInit {
+export class CapabilityControlComponent implements OnInit, OnDestroy {
   @Input() control: FloorplanControlModel = {} as FloorplanControlModel;
   /** renders the control without its label, for the tooltip and the table */
   @Input() compact = false;
@@ -50,13 +54,41 @@ export class CapabilityControlComponent implements OnInit {
   @Output() run = new EventEmitter<CapabilityCommandModel>();
 
   inputs = FloorplanControlInput;
+  valueText = valueText;
   draft: any;
   /** the value the last command asked for, shown until the next refresh confirms it */
   private requested: any;
   private pending = false;
+  /** timer id of the stepped value still to be sent, 0 while there is none */
+  private stepTimer = 0;
 
   ngOnInit(): void {
     this.draft = this.control.state;
+  }
+
+  /** closing the dialog right after the last tap must not lose the value */
+  ngOnDestroy(): void {
+    if (this.stepTimer !== 0) {
+      this.sendStepped();
+    }
+  }
+
+  canStep(up: boolean): boolean {
+    const bound = up ? this.control.range?.max : this.control.range?.min;
+    return bound === undefined || (up ? this.draft < bound : this.draft > bound);
+  }
+
+  /** a thermostat runs on battery, so a row of taps becomes a single command */
+  step(up: boolean): void {
+    this.draft = stepped(this.draft, stepperStep(this.control.characteristic), up, this.control.range);
+    window.clearTimeout(this.stepTimer);
+    this.stepTimer = window.setTimeout(() => this.sendStepped(), stepperDelay);
+  }
+
+  private sendStepped(): void {
+    window.clearTimeout(this.stepTimer);
+    this.stepTimer = 0;
+    this.send(this.draft);
   }
 
   /** compact places controls into a table row, where only a single click fits */

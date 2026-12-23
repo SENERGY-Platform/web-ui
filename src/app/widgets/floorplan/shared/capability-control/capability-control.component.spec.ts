@@ -15,10 +15,10 @@
  */
 
 import { NO_ERRORS_SCHEMA } from '@angular/core';
-import { ComponentFixture, TestBed, waitForAsync } from '@angular/core/testing';
+import { ComponentFixture, fakeAsync, TestBed, tick, waitForAsync } from '@angular/core/testing';
 import { DeviceGroupCriteriaModel } from '../../../../modules/devices/device-groups/shared/device-groups.model';
 import { characteristicTypeFloat, FloorplanControlInput, FloorplanControlModel } from '../floorplan.model';
-import { CapabilityCommandModel, CapabilityControlComponent } from './capability-control.component';
+import { CapabilityCommandModel, CapabilityControlComponent, stepperDelay } from './capability-control.component';
 
 const criteria = (functionId: string): DeviceGroupCriteriaModel =>
     ({ function_id: functionId, aspect_id: '', device_class_id: '', interaction: '' });
@@ -94,6 +94,55 @@ describe('CapabilityControlComponent', () => {
 
             expect(component.checked).toBeTrue();
             expect(component.syncing).toBeTrue();
+        });
+    });
+
+    describe('a stepper', () => {
+        beforeEach(() => init({
+            input: FloorplanControlInput.Stepper,
+            characteristic: { name: 'Celsius', display_unit: '°C', type: characteristicTypeFloat, min_value: -273.15 },
+            range: { min: 5, max: 30 },
+            state: 19,
+        }));
+
+        it('sends a row of taps as one command, after the last of them', fakeAsync(() => {
+            component.step(true);
+            tick(stepperDelay - 1);
+            component.step(true);
+            tick(stepperDelay - 1);
+            expect(commands).toEqual([]);
+
+            tick(1);
+            expect(commands).toEqual([{ criteria: component.control.criteria, value: 20 }]);
+        }));
+
+        it('sends the value when it is closed before the delay is over', () => {
+            component.step(false);
+
+            fixture.destroy();
+
+            expect(commands.map(c => c.value)).toEqual([18.5]);
+        });
+
+        it('sends nothing on closing when nothing was changed', () => {
+            fixture.destroy();
+
+            expect(commands).toEqual([]);
+        });
+
+        it('shows the value and stops at the end of the range', () => {
+            component.control.state = 29.5;
+            fixture.detectChanges();
+            const button = (label: string) => fixture.nativeElement.querySelector(`button[aria-label="${label}"]`) as HTMLButtonElement;
+            expect(fixture.nativeElement.querySelector('.stepper-value').textContent.trim()).toBe('29.5 °C');
+            expect(button('Raise').disabled).toBeFalse();
+
+            button('Raise').click();
+            fixture.detectChanges();
+
+            expect(fixture.nativeElement.querySelector('.stepper-value').textContent.trim()).toBe('30 °C');
+            expect(button('Raise').disabled).toBeTrue();
+            expect(button('Lower').disabled).toBeFalse();
         });
     });
 

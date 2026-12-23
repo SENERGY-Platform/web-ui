@@ -18,6 +18,7 @@ import { DeviceGroupCriteriaModel } from 'src/app/modules/devices/device-groups/
 import { DeviceTypeAspectNodeModel, DeviceTypeCharacteristicsModel, DeviceTypeDeviceClassModel, DeviceTypeFunctionModel } from 'src/app/modules/metadata/device-types-overview/shared/device-type.model';
 import {
   aspectDistance,
+  controlRange,
   controlIcon,
   controlState,
   DeviceGroupCriteriaWithValueModel,
@@ -31,6 +32,7 @@ import {
   isControllingFunction,
   mergeVoidToggles,
   resolveControlInput,
+  resolvePlacementInput,
   ServiceGroupFunctionModel,
   StateSourceContextModel,
   VoidTogglePair,
@@ -153,15 +155,20 @@ export class FloorplanControlResolver {
     }
     const criteria = implied[0];
     const characteristic = this.host.functionIdToCharacteristic.get(criteria.function_id);
-    const input = resolveControlInput(characteristic);
+    return { ...this.valueControl(deviceGroup, criteria, characteristic, value), via: measuring };
+  }
+
+  private valueControl(deviceGroup: DeviceGroupWithValueModel, criteria: DeviceGroupCriteriaModel,
+    characteristic: DeviceTypeCharacteristicsModel | undefined, value: any): FloorplanControlModel {
+    const input = resolvePlacementInput(characteristic, controlState(value, resolveControlInput(characteristic)));
     return {
       criteria,
       label: this.describeCriteria(criteria),
       icon: controlIcon(input),
       input,
       characteristic,
-      via: measuring,
       state: controlState(value, input),
+      ...(input === FloorplanControlInput.Stepper ? { range: controlRange(criteria, characteristic, deviceGroup.criteria || []) } : {}),
     };
   }
 
@@ -170,16 +177,8 @@ export class FloorplanControlResolver {
       return { criteria, label: 'Connection Status', icon: 'history', input: FloorplanControlInput.Action };
     }
     const characteristic = this.host.functionIdToCharacteristic.get(criteria.function_id);
-    const input = resolveControlInput(characteristic);
     const source = this.stateSourceOf(placement, deviceGroup, criteria) as DeviceGroupCriteriaWithValueModel | undefined;
-    return {
-      criteria,
-      label: this.describeCriteria(criteria),
-      icon: controlIcon(input),
-      input,
-      characteristic,
-      state: source?.value?.status_code === 200 ? controlState(source.value.message, input) : undefined,
-    };
+    return this.valueControl(deviceGroup, criteria, characteristic, source?.value?.status_code === 200 ? source.value.message : undefined);
   }
 
   /** The measuring criteria of the device group reporting what the control currently is set to */

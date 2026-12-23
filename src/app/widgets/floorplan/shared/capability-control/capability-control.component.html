@@ -31,6 +31,20 @@
         }
       </span>
     }
+    @case (inputs.Stepper) {
+      <span class="stepper" role="group" [attr.aria-label]="control.label">
+        @if (!compact && showLabel) {
+          <span class="stepper-label">{{control.label}}</span>
+        }
+        <button mat-icon-button class="stepper-button" [disabled]="disabled || !canStep(false)" (click)="step(false)" aria-label="Lower" matTooltip="Lower">
+          <mat-icon>remove</mat-icon>
+        </button>
+        <output class="stepper-value">{{valueText(draft)}} {{control.characteristic?.display_unit}}</output>
+        <button mat-icon-button class="stepper-button" [disabled]="disabled || !canStep(true)" (click)="step(true)" aria-label="Raise" matTooltip="Raise">
+          <mat-icon>add</mat-icon>
+        </button>
+      </span>
+    }
     @default {
       <span class="value-control">
         <senergy-characteristic-input [characteristic]="control.characteristic" [value]="draft" [disabled]="disabled"

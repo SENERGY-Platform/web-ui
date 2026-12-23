@@ -25,6 +25,26 @@
     flex-grow: 1;
 }
 
+.stepper {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1rem;
+}
+
+.stepper-button {
+    border: 1px solid var(--mat-sys-outline);
+    border-radius: 50%;
+}
+
+/* wide enough for two digits and a half, so the buttons stay where they are while tapping */
+.stepper-value {
+    min-width: 6.5rem;
+    text-align: center;
+    font: var(--mat-sys-headline-small);
+    font-variant-numeric: tabular-nums;
+}
+
 .syncing {
     opacity: .6;
 }

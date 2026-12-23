@@ -24,7 +24,7 @@ import { Observable, of, throwError } from 'rxjs';
 import { DeviceGroupCriteriaModel } from '../../../modules/devices/device-groups/shared/device-groups.model';
 import { CapabilityCommandModel, CapabilityControlComponent } from '../shared/capability-control/capability-control.component';
 import { CharacteristicInputComponent } from '../shared/characteristic-input/characteristic-input.component';
-import { characteristicTypeFloat, FloorplanControlInput, FloorplanControlModel } from '../shared/floorplan.model';
+import { characteristicTypeFloat, FloorplanControlInput, FloorplanControlModel, fpCriteriaConnectionStatus } from '../shared/floorplan.model';
 import { FloorplanControlDialogComponent } from './floorplan-control-dialog.component';
 
 const criteria = (functionId: string): DeviceGroupCriteriaModel =>
@@ -46,10 +46,14 @@ describe('FloorplanControlDialogComponent', () => {
     let fixture: ComponentFixture<FloorplanControlDialogComponent>;
     let commands: CapabilityCommandModel[];
     let answer: () => Observable<unknown>;
+    let histories: string[];
+    let measured: string;
 
     beforeEach(waitForAsync(() => {
         commands = [];
         answer = () => of(null);
+        histories = [];
+        measured = '18.7 °C';
         TestBed.configureTestingModule({
             schemas: [NO_ERRORS_SCHEMA],
             imports: [CommonModule, FormsModule, FloorplanControlDialogComponent, CapabilityControlComponent, CharacteristicInputComponent],
@@ -58,7 +62,9 @@ describe('FloorplanControlDialogComponent', () => {
                 {
                     provide: MAT_DIALOG_DATA, useValue: {
                         alias: 'Rollo Arbeitszimmer',
-                        controls: [control],
+                        controls: [control, { criteria: criteria(fpCriteriaConnectionStatus), label: 'Connection Status', icon: 'history', input: FloorplanControlInput.Action }],
+                        values: () => [{ label: 'Temperature Reading', value: measured, criteria: criteria('temperature') }],
+                        openHistory: (c: DeviceGroupCriteriaModel) => histories.push(c.function_id),
                         run: (command: CapabilityCommandModel) => {
                             commands.push(command);
                             return answer();
@@ -77,6 +83,28 @@ describe('FloorplanControlDialogComponent', () => {
     it('shows the controls of the placement', () => {
         expect(component.alias).toBe('Rollo Arbeitszimmer');
         expect(component.controls).toEqual([control]);
+    });
+
+    it('offers the connection history as a button, not as a control', () => {
+        fixture.detectChanges();
+        expect(fixture.debugElement.queryAll(By.directive(CapabilityControlComponent)).length).toBe(1);
+
+        const button = [...fixture.nativeElement.querySelectorAll('mat-dialog-actions button')]
+            .find((b: HTMLButtonElement) => b.textContent?.includes('Connection history')) as HTMLButtonElement;
+        button.click();
+
+        expect(commands.map(c => c.criteria.function_id)).toEqual([fpCriteriaConnectionStatus]);
+    });
+
+    it('shows a measured value without an input, with its history', () => {
+        fixture.detectChanges();
+        const row = fixture.nativeElement.querySelector('.value-row') as HTMLElement;
+        expect(row.textContent).toContain('18.7 °C');
+        expect(row.querySelector('input')).toBeNull();
+
+        row.querySelector('button')?.click();
+
+        expect(histories).toEqual(['temperature']);
     });
 
     it('sends every value the user sets, not only the first one', () => {

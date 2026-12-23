@@ -17,6 +17,7 @@
 import { hasZone, zoneCenter } from './floorplan-zone';
 import { DeviceCommandModel, DeviceCommandResponseModel } from 'src/app/core/services/device-command.service';
 import { environment } from 'src/environments/environment';
+import { READING_ASPECT, TARGET_ASPECT } from '../../heating-schedule/shared/heating-schedule.details';
 import { DeviceGroupCriteriaModel, DeviceGroupModel } from 'src/app/modules/devices/device-groups/shared/device-groups.model';
 import {
     contentVariableAspectIds,
@@ -137,6 +138,10 @@ export interface DeviceGroupWithValueModel extends DeviceGroupModel {
 
 export const controllingFunctionPrefix = 'urn:infai:ses:controlling-function';
 
+export const thermostatDeviceClass = 'urn:infai:ses:device-class:997937d6-c5f3-4486-b67c-114675038393';
+/** What a room thermostat can sensibly be set to, in °C. The characteristic itself only knows absolute zero. */
+export const thermostatRange: ControlRange = { min: 5, max: 30 };
+
 export const characteristicTypeText = 'https://schema.org/Text';
 export const characteristicTypeInteger = 'https://schema.org/Integer';
 export const characteristicTypeFloat = 'https://schema.org/Float';
@@ -154,6 +159,8 @@ export enum FloorplanControlInput {
     Switch = 'switch',
     Slider = 'slider',
     Number = 'number',
+    /** a temperature without a range, moved up and down from its current value */
+    Stepper = 'stepper',
     Select = 'select',
     Buttons = 'buttons',
     Text = 'text',
@@ -163,6 +170,12 @@ export enum FloorplanControlInput {
 
 /** Up to this many allowed values are offered as a row of buttons, more become a dropdown */
 export const controlButtonsLimit = 4;
+
+/** The bounds of a value, either of which may be open */
+export interface ControlRange {
+    min?: number;
+    max?: number;
+}
 
 /** A controlling function of a placement, ready to be rendered */
 export interface FloorplanControlModel {
@@ -177,6 +190,8 @@ export interface FloorplanControlModel {
     characteristic?: DeviceTypeCharacteristicsModel;
     /** current value of the placement's measuring criteria belonging to the same concept */
     state?: any;
+    /** the bounds of a stepper */
+    range?: ControlRange;
     /**
      * The displayed measurement this control belongs to. Such a control gets no button of its own, the
      * value shown for that criteria acts as the button instead.
@@ -527,7 +542,17 @@ export function impliedControllingCriteria(
             .map(c => c.criteria);
     }
     const counterpart = findCounterpart(measuring, context, true);
-    return counterpart === undefined ? [] : [counterpart];
+    return counterpart === undefined || feedsReading(counterpart, context.criteria) ? [] : [counterpart];
+}
+
+/**
+ * Whether a control would write a reading of the device, like the external temperature a thermostat can
+ * be fed with. A criteria on a wider aspect or on the device class reaches that input as well, only the
+ * one on the target does not. Such a control is never offered for a displayed value, only when selected.
+ */
+export function feedsReading(control: DeviceGroupCriteriaModel, criteria: DeviceGroupCriteriaModel[]): boolean {
+    return control.aspect_id !== TARGET_ASPECT &&
+        criteria.some(c => c.function_id === control.function_id && c.aspect_id === READING_ASPECT);
 }
 
 function compareRanks(a: number[], b: number[]): number {
@@ -559,7 +584,7 @@ export function isOneClickControl(input: FloorplanControlInput): boolean {
 
 /** Whether changing the input already sends the command, instead of waiting for a confirmation */
 export function sendsOnChange(input: FloorplanControlInput): boolean {
-    return input === FloorplanControlInput.Slider || input === FloorplanControlInput.Select ||
+    return input === FloorplanControlInput.Slider || input === FloorplanControlInput.Stepper || input === FloorplanControlInput.Select ||
         input === FloorplanControlInput.Buttons || input === FloorplanControlInput.Switch;
 }
 
@@ -596,6 +621,41 @@ export function resolveControlInput(characteristic?: DeviceTypeCharacteristicsMo
             // a characteristic without a known type still takes some value, so ask for it as text
             return FloorplanControlInput.Text;
     }
+}
+
+/**
+ * The input of a placement's control. A temperature is changed relative to what it is, so where its value
+ * is known it gets a stepper instead of the field @link resolveControlInput offers a form.
+ */
+export function resolvePlacementInput(characteristic: DeviceTypeCharacteristicsModel | undefined, state: any): FloorplanControlInput {
+    const input = resolveControlInput(characteristic);
+    return input === FloorplanControlInput.Number && characteristic?.display_unit === '°C' && typeof state === 'number'
+        ? FloorplanControlInput.Stepper : input;
+}
+
+/** The bounds of a control: those of its characteristic, narrowed down for the target of a thermostat */
+export function controlRange(
+    control: DeviceGroupCriteriaModel,
+    characteristic: DeviceTypeCharacteristicsModel | undefined,
+    criteria: DeviceGroupCriteriaModel[],
+): ControlRange {
+    const thermostat = criteria.some(c => c.function_id === control.function_id && c.device_class_id === thermostatDeviceClass);
+    if (thermostat && !feedsReading(control, criteria)) {
+        return thermostatRange;
+    }
+    return { min: characteristic?.min_value ?? undefined, max: characteristic?.max_value ?? undefined };
+}
+
+/** The step a stepper moves by */
+export function stepperStep(characteristic?: DeviceTypeCharacteristicsModel): number {
+    return characteristic?.type === characteristicTypeInteger ? 1 : 0.5;
+}
+
+/** The next value on the step grid above or below, within the range */
+export function stepped(value: number, step: number, up: boolean, range: ControlRange = {}): number {
+    const steps = roundTo(value / step, 6);
+    const next = roundTo((up ? Math.floor(steps) + 1 : Math.ceil(steps) - 1) * step, 6);
+    return Math.min(range.max ?? Infinity, Math.max(range.min ?? -Infinity, next));
 }
 
 /** Whether the characteristic limits its value to a range a slider can cover */
@@ -645,6 +705,8 @@ export function controlIcon(input: FloorplanControlInput): string {
             return 'list';
         case FloorplanControlInput.Number:
             return 'pin';
+        case FloorplanControlInput.Stepper:
+            return 'thermostat';
         case FloorplanControlInput.Text:
             return 'edit';
         case FloorplanControlInput.Form:

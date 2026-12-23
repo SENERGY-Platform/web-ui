@@ -39,18 +39,24 @@ import {
     FloorplanWidgetCapabilityModel,
     FloorplanWidgetPropertiesModel,
     fpCriteriaConnectionStatus,
+    controlRange,
     impliedControllingCriteria,
     isPlaced,
     mergeVoidToggles,
     needsServiceGroups,
     readCommands,
     resolveControlInput,
+    resolvePlacementInput,
     serviceGroupFunctions,
     sharesServiceGroup,
     sharesValuePath,
     StateSourceContextModel,
+    stepped,
+    thermostatDeviceClass,
+    thermostatRange,
     VoidTogglePair,
 } from './floorplan.model';
+import { AIR_ASPECT, READING_ASPECT, TARGET_ASPECT } from '../../heating-schedule/shared/heating-schedule.details';
 
 const placement = (overwrite: Partial<FloorplanWidgetCapabilityModel>): FloorplanWidgetCapabilityModel => ({
     alias: 'alias',
@@ -793,6 +799,66 @@ describe('FloorplanModel', () => {
             }), onOffPair);
 
             expect(implied).toEqual([]);
+        });
+
+        describe('of a thermostat that can be fed with an external temperature', () => {
+            const onAspect = (functionId: string, aspectId: string) => crit(functionId, aspectId, '');
+            const criteria = [
+                crit(setTargetTemperature, '', thermostatDeviceClass),
+                ...[TARGET_ASPECT, AIR_ASPECT, READING_ASPECT].map(a => onAspect(setTargetTemperature, a)),
+                ...[TARGET_ASPECT, AIR_ASPECT, READING_ASPECT].map(a => onAspect(getTemperature, a)),
+            ];
+            const implied = (aspectId: string) => impliedControllingCriteria(onAspect(getTemperature, aspectId), context({ criteria }), onOffPair);
+
+            it('keeps the setpoint operable', () => {
+                expect(implied(TARGET_ASPECT)).toEqual([onAspect(setTargetTemperature, TARGET_ASPECT)]);
+            });
+
+            it('never offers to write the measured temperature', () => {
+                expect(implied(READING_ASPECT)).toEqual([]);
+            });
+
+            it('offers nothing on a wider aspect, which would write the external temperature too', () => {
+                expect(implied(AIR_ASPECT)).toEqual([]);
+            });
+        });
+    });
+
+    describe('the stepper of a temperature', () => {
+        const celsius = characteristic({ type: characteristicTypeFloat, display_unit: '°C', min_value: -273.15 });
+
+        it('is offered where the temperature is known and has no range', () => {
+            expect(resolvePlacementInput(celsius, 19)).toBe(FloorplanControlInput.Stepper);
+        });
+
+        it('gives way to the number field while there is no value to start from', () => {
+            expect(resolvePlacementInput(celsius, undefined)).toBe(FloorplanControlInput.Number);
+        });
+
+        it('is not offered for other numbers, whose step nobody knows', () => {
+            expect(resolvePlacementInput(characteristic({ type: characteristicTypeFloat, display_unit: 'W' }), 19)).toBe(FloorplanControlInput.Number);
+        });
+
+        it('moves in half degrees, from an odd value to the next half', () => {
+            expect(stepped(19, 0.5, true)).toBe(19.5);
+            expect(stepped(19, 0.5, false)).toBe(18.5);
+            expect(stepped(18.7, 0.5, true)).toBe(19);
+            expect(stepped(18.7, 0.5, false)).toBe(18.5);
+        });
+
+        it('stays within the range', () => {
+            expect(stepped(30, 0.5, true, { min: 5, max: 30 })).toBe(30);
+            expect(stepped(5, 0.5, false, { min: 5, max: 30 })).toBe(5);
+        });
+
+        it('takes the range of a room for the target of a thermostat only', () => {
+            const target = crit(setTargetTemperature, TARGET_ASPECT, '');
+            const reading = crit(setTargetTemperature, READING_ASPECT, '');
+            const thermostat = [crit(setTargetTemperature, '', thermostatDeviceClass), target, reading];
+
+            expect(controlRange(target, celsius, thermostat)).toEqual(thermostatRange);
+            expect(controlRange(reading, celsius, thermostat)).toEqual({ min: -273.15, max: undefined });
+            expect(controlRange(target, celsius, [target])).toEqual({ min: -273.15, max: undefined });
         });
     });
 

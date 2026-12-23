@@ -19,15 +19,27 @@ import { DialogHeaderComponent } from '../../../core/components/dialog-header/di
 import { MAT_DIALOG_DATA, MatDialogRef, MatDialogContent, MatDialogActions } from '@angular/material/dialog';
 import { Observable } from 'rxjs';
 import { CapabilityCommandModel, CapabilityControlComponent } from '../shared/capability-control/capability-control.component';
-import { FloorplanControlModel } from '../shared/floorplan.model';
+import { DeviceGroupCriteriaModel } from '../../../modules/devices/device-groups/shared/device-groups.model';
+import { FloorplanControlModel, fpCriteriaConnectionStatus } from '../shared/floorplan.model';
 import { CdkScrollable } from '@angular/cdk/scrolling';
 import { CloseMtxSelectOnScrollDirective } from '../../../core/directives/close-mtx-select-on-scroll.directive';
 import { MatIcon } from '@angular/material/icon';
-import { MatButton } from '@angular/material/button';
+import { MatButton, MatIconButton } from '@angular/material/button';
+import { MatTooltip } from '@angular/material/tooltip';
+
+/** A value of the placement that is only shown, because no control sets it */
+export interface FloorplanControlDialogValue {
+    label: string;
+    value: string;
+    criteria: DeviceGroupCriteriaModel;
+}
 
 export interface FloorplanControlDialogData {
     alias: string;
     controls: FloorplanControlModel[];
+    /** read on every render, so the values follow the refresh after a command */
+    values: () => FloorplanControlDialogValue[];
+    openHistory: (criteria: DeviceGroupCriteriaModel) => void;
     run: (command: CapabilityCommandModel) => Observable<unknown>;
 }
 
@@ -37,13 +49,17 @@ export interface FloorplanControlDialogData {
     templateUrl: './floorplan-control-dialog.component.html',
     styleUrl: './floorplan-control-dialog.component.css',
     changeDetection: ChangeDetectionStrategy.Eager,
-    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, MatIcon, CapabilityControlComponent, MatDialogActions, MatButton]
+    imports: [DialogHeaderComponent, CdkScrollable, MatDialogContent, CloseMtxSelectOnScrollDirective, MatIcon, CapabilityControlComponent, MatDialogActions, MatButton, MatIconButton, MatTooltip]
 })
 export class FloorplanControlDialogComponent {
     private dialogRef = inject<MatDialogRef<FloorplanControlDialogComponent>>(MatDialogRef);
 
     alias = '';
     controls: FloorplanControlModel[] = [];
+    /** opens a history and sets nothing, so it is not listed among the controls */
+    connection: FloorplanControlModel | undefined;
+    values: () => FloorplanControlDialogValue[];
+    openHistory: (criteria: DeviceGroupCriteriaModel) => void;
 
     private run: (command: CapabilityCommandModel) => Observable<unknown>;
 
@@ -51,7 +67,10 @@ export class FloorplanControlDialogComponent {
         const data = inject<FloorplanControlDialogData>(MAT_DIALOG_DATA);
 
         this.alias = data.alias;
-        this.controls = data.controls;
+        this.controls = data.controls.filter(c => c.criteria.function_id !== fpCriteriaConnectionStatus);
+        this.connection = data.controls.find(c => c.criteria.function_id === fpCriteriaConnectionStatus);
+        this.values = data.values;
+        this.openHistory = data.openHistory;
         this.run = data.run;
     }
 

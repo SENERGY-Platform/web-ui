@@ -16,11 +16,25 @@
 
 <senergy-dialog-header [title]="alias" (closed)="close()"></senergy-dialog-header>
 <mat-dialog-content>
+  @for (value of values(); track value.label) {
+    <div class="value-row">
+      <span class="value-label">{{value.label}}</span>
+      <span>{{value.value}}</span>
+      <button mat-icon-button (click)="openHistory(value.criteria)" matTooltip="Show the history" [attr.aria-label]="'Show the history of ' + value.label">
+        <mat-icon>show_chart</mat-icon>
+      </button>
+    </div>
+  }
   @for (control of controls; track control) {
     <div class="control">
       <div class="control-label">
         <mat-icon color="accent" class="control-icon">{{control.icon}}</mat-icon>
-        <span>{{control.label}}</span>
+        <span class="value-label">{{control.label}}</span>
+        @if (control.via; as via) {
+          <button mat-icon-button (click)="openHistory(via)" matTooltip="Show the history" [attr.aria-label]="'Show the history of ' + control.label">
+            <mat-icon>show_chart</mat-icon>
+          </button>
+        }
       </div>
       <senergy-capability-control [control]="control" [showLabel]="false"
       (run)="perform($event)"></senergy-capability-control>
@@ -32,5 +46,8 @@
 </mat-dialog-content>
 
 <mat-dialog-actions>
+  @if (connection; as connection) {
+    <button matButton (click)="perform({criteria: connection.criteria})">Connection history</button>
+  }
   <button matButton="outlined" (click)="close()" cdkFocusInitial>Close</button>
 </mat-dialog-actions>

@@ -57,10 +57,10 @@ import { criteriaAspectIds, DeviceTypeAspectNodeModel, DeviceTypeFunctionModel, 
 import { DeviceClassesService } from 'src/app/modules/metadata/device-classes/shared/device-classes.service';
 import { DeviceInstancesService } from 'src/app/modules/devices/device-instances/shared/device-instances.service';
 import { ConnectionHistoryDialogComponent } from '../shared/connection-history-dialog/connection-history-dialog.component';
-import { FloorplanControlDialogComponent, FloorplanControlDialogData } from './floorplan-control-dialog/floorplan-control-dialog.component';
+import { FloorplanControlDialogComponent, FloorplanControlDialogData, FloorplanControlDialogValue } from './floorplan-control-dialog/floorplan-control-dialog.component';
 import { CapabilityCommandModel, CapabilityControlComponent } from './shared/capability-control/capability-control.component';
 import { FloorplanValueHistoryDialogComponent, FloorplanValueHistoryDialogData } from './floorplan-value-history-dialog/floorplan-value-history-dialog.component';
-import { placementMarker, placementPosition } from './shared/floorplan-markers';
+import { placementMarker, placementPosition, tooltipValueLabel } from './shared/floorplan-markers';
 import { historyFrames, historyRequest, HistoryFrame, frameTimes } from './shared/floorplan-history';
 import { FloorplanTimelineComponent } from './floorplan-timeline/floorplan-timeline.component';
 import { ExportDataService } from '../shared/export-data.service';
@@ -787,6 +787,14 @@ export class FloorplanComponent implements OnInit, AfterViewInit {
     this.performControl(datasetIndex, { criteria: control.criteria });
   }
 
+  /** The values of a placement that have no control, so its dialog shows them next to the ones that do */
+  private shownValues(datasetIndex: number): FloorplanControlDialogValue[] {
+    const placement = this.widget().properties.floorplan?.placements[datasetIndex];
+    return (placement === undefined ? [] : this.displayedCriteria(placement))
+      .filter(c => c.value?.status_code === 200 && this.hasHistory(datasetIndex, c) && this.linkedControl(datasetIndex, c) === undefined)
+      .map(c => ({ label: this.describeCriteria(c), value: tooltipValueLabel(c.value?.message, this.unitOf(c.function_id)), criteria: c }));
+  }
+
   openControlDialog(datasetIndex: number) {
     const placement = this.widget().properties.floorplan?.placements[datasetIndex];
     if (placement === undefined) {
@@ -798,6 +806,8 @@ export class FloorplanComponent implements OnInit, AfterViewInit {
     dialogConfig.data = {
       alias: placement.alias,
       controls: this.controls()[datasetIndex] || [],
+      values: () => this.shownValues(datasetIndex),
+      openHistory: (criteria: DeviceGroupCriteriaModel) => this.openValueHistory(datasetIndex, criteria),
       run: (command: CapabilityCommandModel) => this.runControl(placement.deviceGroupId, command),
     } as FloorplanControlDialogData;
     this.dialog.open(FloorplanControlDialogComponent, dialogConfig);
